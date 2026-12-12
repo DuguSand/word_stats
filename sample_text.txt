@@ -1,0 +1,9 @@
+Word statistics is a classic exercise in the C programming language.
+It shows how a simple state machine can tell words apart from spaces, punctuation and digits.
+
+2026年秋季，上海大学《C语言程序设计(强)》课程研讨：Hello,world! 让我们用 struct 和文件读取来改进程序。
+The program reads a text file, counts letters and words, and reports the most frequent words.
+	
+A blank line above, a tab, and repeated   spaces are all handled correctly.
+C99 and well-known corpus don't break the word counter; it counts 12 words in this line.
+The quick brown fox jumps over the lazy dog.

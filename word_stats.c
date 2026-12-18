@@ -1,69 +1,158 @@
 /*
  * 《C语言程序设计(强)》课程研讨报告 —— 选题：统计单词数量
+ * 结构体数组版：单词统计与单词表管理系统
  *
- * 程序采用两级菜单：
+ * 在保留原单词任务三项基本功能（大小写字母统计、大小写互换、英文单词计数）
+ * 的基础上，用结构体数组保存单词记录：
+ *
+ *   Word       : 一个单词及其出现次数
+ *   WordArray  : 用指针管理堆上的 Word 结构体数组（data / size / capacity）
+ *
+ * 菜单分两步：
  *   第一步：选择数据来源（手动输入一行 / 读取文本文件）；
- *   第二步：数据处理（增加、删除、修改、查询、统计）。
+ *   第二步：单词表管理（增加、删除、修改、查询、排序显示、统计），
+ *           以及原有的统计功能（大小写统计与互换、单词数量、逐行明细、另存）。
  *
- * 统计功能保留大小写字母统计、大小写互换、英文单词计数、词频与逐行明细；
- * 编辑功能支持在指定字符位置插入内容、按第 N 个或全部删除/替换匹配内容、
- * 删除所有非单词内容并用指定连接符连接单词，以及查询全部匹配位置。
- * 每次修改后都可以把结果写入文件。
- *
- * 只依赖 ISO C11 标准库（stdio.h / stdlib.h / string.h）。
+ * 所有数组都在堆区按需扩容，程序不使用全局变量；只依赖 ISO C11 标准库。
  */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_WORD_LEN   64      /* 词频表中单个单词的最大保存长度（含 '\0'） */
+#define MAX_WORD_LEN   64      /* 单个单词最大长度（含 '\0'） */
 #define LINE_PRINT_MAX 20      /* 逐行明细最多显示的行数 */
-#define TOP_WORDS      10      /* 默认输出的高频词个数 */
-#define PREVIEW_LEN    48      /* 逐行明细中原始内容预览的最大字节数 */
+#define PREVIEW_LEN    48      /* 逐行明细中内容预览的最大字节数 */
+#define INIT_WORD_CAP  16      /* 单词表初始容量 */
 
-/* 一个单词及其出现次数（词频表的一项） */
+/* 一个单词及其出现次数 */
 typedef struct {
     char word[MAX_WORD_LEN];   /* 统一转换为小写后的单词 */
     int  count;                /* 出现次数 */
-} WordFreq;
+} Word;
+
+/* 用指针管理堆上的单词结构体数组 */
+typedef struct {
+    Word *data;                /* 指向堆上的 Word 数组 */
+    int   size;                /* 当前单词数 */
+    int   capacity;            /* 当前容量 */
+} WordArray;
 
 /* 一行文本的分析结果 */
 typedef struct {
     int   line_no;             /* 行号，从 1 开始 */
-    long  char_count;          /* 字符数（按字节计，不含行尾换行符） */
+    long  char_count;          /* 字符数（按字节计） */
     int   upper_cnt;           /* 大写字母个数 */
     int   lower_cnt;           /* 小写字母个数 */
     int   word_cnt;            /* 英文单词个数 */
-    char *raw;                 /* 原始行内容（动态分配） */
-    char *converted;           /* 大小写转换后的行内容（动态分配） */
+    char *raw;                 /* 原始行内容 */
+    char *converted;           /* 大小写转换后的行内容 */
 } LineStat;
 
-/* 一次完整分析（单行或整个文件）的汇总结果 */
+/* 整篇文本的统计结果 */
 typedef struct {
     LineStat *lines;
     int       line_count;
     int       line_cap;
-
-    WordFreq *freqs;
-    int       freq_count;
-    int       freq_cap;
-
     long long total_chars;
     long long total_upper;
     long long total_lower;
     long long total_words;
 } TextStats;
 
-/* 当前正在编辑的整篇文本（含换行符，'\0' 结尾） */
+/* 当前文本 */
 typedef struct {
     char  *text;
-    size_t length;             /* 字节长度 */
+    size_t length;
     size_t capacity;
     char  *source;             /* 文件路径；手动输入时为 NULL */
 } Document;
 
-/* 字符判断 */
+/* ------------------------------------------------------------------ */
+/* 输入辅助                                                            */
+/* ------------------------------------------------------------------ */
+
+static int read_line(FILE *fp, char **out)
+{
+    size_t cap = 256;
+    size_t len = 0;
+    char  *buf = (char *)malloc(cap);
+
+    *out = NULL;
+    if (buf == NULL) {
+        return -1;
+    }
+    for (;;) {
+        if (cap - len < 2) {
+            char *tmp = (char *)realloc(buf, cap * 2);
+            if (tmp == NULL) {
+                free(buf);
+                return -1;
+            }
+            buf = tmp;
+            cap *= 2;
+        }
+        if (fgets(buf + len, (int)(cap - len), fp) == NULL) {
+            if (len == 0) {
+                free(buf);
+                return feof(fp) ? 0 : -1;
+            }
+            break;
+        }
+        len += strlen(buf + len);
+        if (len > 0 && buf[len - 1] == '\n') {
+            len--;
+            break;
+        }
+    }
+    if (len > 0 && buf[len - 1] == '\r') {
+        len--;
+    }
+    buf[len] = '\0';
+    *out = buf;
+    return 1;
+}
+
+static char *prompt_line(const char *prompt)
+{
+    char *line = NULL;
+
+    printf("%s", prompt);
+    fflush(stdout);
+    if (read_line(stdin, &line) <= 0) {
+        free(line);
+        return NULL;
+    }
+    return line;
+}
+
+static void copy_text(char *dst, size_t size, const char *src)
+{
+    if (size == 0) {
+        return;
+    }
+    snprintf(dst, size, "%s", src);
+}
+
+static int parse_int(const char *s, int *value)
+{
+    char *end = NULL;
+    long v;
+
+    if (s == NULL || s[0] == '\0') {
+        return 0;
+    }
+    v = strtol(s, &end, 10);
+    if (end == s || *end != '\0' || v < -100000 || v > 1000000) {
+        return 0;
+    }
+    *value = (int)v;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* 字符判断与大小写转换                                                */
+/* ------------------------------------------------------------------ */
 
 static int is_upper_letter(unsigned char ch)
 {
@@ -88,7 +177,239 @@ static char to_lower_letter(unsigned char ch)
     return (char)ch;
 }
 
-/* 统计结构体的初始化、扩容与释放 */
+static void count_and_convert(const char *src, char *dst,
+                              int *upper_cnt, int *lower_cnt)
+{
+    size_t i = 0;
+    *upper_cnt = 0;
+    *lower_cnt = 0;
+    while (src[i] != '\0') {
+        unsigned char ch = (unsigned char)src[i];
+        if (is_upper_letter(ch)) {
+            (*upper_cnt)++;
+            dst[i] = (char)(ch + ('a' - 'A'));
+        } else if (is_lower_letter(ch)) {
+            (*lower_cnt)++;
+            dst[i] = (char)(ch - ('a' - 'A'));
+        } else {
+            dst[i] = src[i];
+        }
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+/* 把用户输入的单词规范化为小写；成功返回 1 */
+static int normalize_word(const char *src, char *dst, size_t size)
+{
+    size_t n = strlen(src);
+    size_t i;
+
+    if (n == 0 || n >= size) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char ch = (unsigned char)src[i];
+        if (!is_english_letter(ch)) {
+            return 0;
+        }
+        dst[i] = to_lower_letter(ch);
+    }
+    dst[n] = '\0';
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* 单词表：结构体数组的初始化、扩容、增删改查                          */
+/* ------------------------------------------------------------------ */
+
+static void wa_init(WordArray *a)
+{
+    a->data = NULL;
+    a->size = 0;
+    a->capacity = 0;
+}
+
+static void wa_free(WordArray *a)
+{
+    free(a->data);
+    a->data = NULL;
+    a->size = 0;
+    a->capacity = 0;
+}
+
+static int wa_reserve(WordArray *a, int need)
+{
+    int cap;
+    Word *p;
+
+    if (need <= a->capacity) {
+        return 1;
+    }
+    cap = a->capacity > 0 ? a->capacity : INIT_WORD_CAP;
+    while (cap < need) {
+        cap *= 2;
+    }
+    p = (Word *)realloc(a->data, (size_t)cap * sizeof(Word));
+    if (p == NULL) {
+        return 0;
+    }
+    a->data = p;
+    a->capacity = cap;
+    return 1;
+}
+
+static int wa_find(const WordArray *a, const char *word)
+{
+    int i;
+    for (i = 0; i < a->size; i++) {
+        if (strcmp(a->data[i].word, word) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* 分析文本时使用：存在则次数累加，不存在则追加到尾部 */
+static int wa_add_count(WordArray *a, const char *word, int count)
+{
+    int idx = wa_find(a, word);
+    if (idx >= 0) {
+        a->data[idx].count += count;
+        return 1;
+    }
+    if (!wa_reserve(a, a->size + 1)) {
+        return 0;
+    }
+    copy_text(a->data[a->size].word, MAX_WORD_LEN, word);
+    a->data[a->size].count = count;
+    a->size++;
+    return 1;
+}
+
+static int wa_delete_at(WordArray *a, int index)
+{
+    if (index < 0 || index >= a->size) {
+        return 0;
+    }
+    memmove(a->data + index, a->data + index + 1,
+            (size_t)(a->size - index - 1) * sizeof(Word));
+    a->size--;
+    return 1;
+}
+
+static int wa_delete_word(WordArray *a, const char *word)
+{
+    int idx = wa_find(a, word);
+    if (idx < 0) {
+        return 0;
+    }
+    return wa_delete_at(a, idx);
+}
+
+static long long wa_total(const WordArray *a)
+{
+    int i;
+    long long total = 0;
+    for (i = 0; i < a->size; i++) {
+        total += a->data[i].count;
+    }
+    return total;
+}
+
+static int cmp_word_asc(const void *p, const void *q)
+{
+    const Word *x = (const Word *)p;
+    const Word *y = (const Word *)q;
+    return strcmp(x->word, y->word);
+}
+
+static int cmp_count_desc(const void *p, const void *q)
+{
+    const Word *x = (const Word *)p;
+    const Word *y = (const Word *)q;
+
+    if (x->count < y->count) {
+        return 1;
+    }
+    if (x->count > y->count) {
+        return -1;
+    }
+    return strcmp(x->word, y->word);
+}
+
+static void wa_sort_by_word(WordArray *a)
+{
+    if (a->size > 1) {
+        qsort(a->data, (size_t)a->size, sizeof(Word), cmp_word_asc);
+    }
+}
+
+static void wa_sort_by_count(WordArray *a)
+{
+    if (a->size > 1) {
+        qsort(a->data, (size_t)a->size, sizeof(Word), cmp_count_desc);
+    }
+}
+
+static void wa_display(const WordArray *a)
+{
+    int i;
+
+    if (a->size == 0) {
+        printf("单词表为空。\n");
+        return;
+    }
+    printf("\n当前共有 %d 个不同单词：\n", a->size);
+    printf(" 序号  单词                       出现次数\n");
+    printf(" ----  ------------------------  --------\n");
+    for (i = 0; i < a->size; i++) {
+        printf(" %4d  %-24s  %8d\n",
+               i + 1, a->data[i].word, a->data[i].count);
+    }
+}
+
+static void print_table_stats(const WordArray *a)
+{
+    int i;
+    int max_idx;
+    long long total;
+    double avg;
+
+    if (a->size == 0) {
+        printf("单词表为空，无法统计。\n");
+        return;
+    }
+    total = wa_total(a);
+    avg = (double)total / a->size;
+    max_idx = 0;
+    for (i = 1; i < a->size; i++) {
+        if (a->data[i].count > a->data[max_idx].count) {
+            max_idx = i;
+        }
+    }
+
+    printf("\n================ 单词表统计 ================\n");
+    printf("  不同单词数  ：%d\n", a->size);
+    printf("  单词总次数  ：%lld\n", total);
+    printf("  平均次数    ：%.2f\n", avg);
+    printf("  最高频单词  ：%s（%d 次）\n",
+           a->data[max_idx].word, a->data[max_idx].count);
+    printf("  只出现 1 次的单词数：");
+    {
+        int once = 0;
+        for (i = 0; i < a->size; i++) {
+            if (a->data[i].count == 1) {
+                once++;
+            }
+        }
+        printf("%d\n", once);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 文本统计结构                                                        */
+/* ------------------------------------------------------------------ */
 
 static void text_stats_init(TextStats *st)
 {
@@ -103,7 +424,6 @@ static void text_stats_free(TextStats *st)
         free(st->lines[i].converted);
     }
     free(st->lines);
-    free(st->freqs);
     text_stats_init(st);
 }
 
@@ -125,69 +445,8 @@ static int ensure_line_capacity(TextStats *st)
     return 0;
 }
 
-/* 核心算法 ：大小写字母统计与大小写互换 */
-
-static void count_and_convert(const char *src, char *dst,
-                              int *upper_cnt, int *lower_cnt)
-{
-    size_t i = 0;
-    *upper_cnt = 0;
-    *lower_cnt = 0;
-
-    while (src[i] != '\0') {
-        unsigned char ch = (unsigned char)src[i];
-
-        if (is_upper_letter(ch)) {
-            (*upper_cnt)++;
-            dst[i] = (char)(ch + ('a' - 'A'));
-        } else if (is_lower_letter(ch)) {
-            (*lower_cnt)++;
-            dst[i] = (char)(ch - ('a' - 'A'));
-        } else {
-            dst[i] = src[i];
-        }
-        i++;
-    }
-    dst[i] = '\0';
-}
-
-/* 核心算法 2：双状态标志法提取单词并累计词频 */
-
-static int word_freq_add(TextStats *st, const char *word)
-{
-    int i;
-    size_t len;
-
-    for (i = 0; i < st->freq_count; i++) {
-        if (strcmp(st->freqs[i].word, word) == 0) {
-            st->freqs[i].count++;
-            return 0;
-        }
-    }
-
-    if (st->freq_count == st->freq_cap) {
-        int new_cap = st->freq_cap > 0 ? st->freq_cap * 2 : 32;
-        WordFreq *tmp = (WordFreq *)realloc(st->freqs,
-                                            (size_t)new_cap * sizeof(WordFreq));
-        if (tmp == NULL) {
-            return -1;
-        }
-        st->freqs = tmp;
-        st->freq_cap = new_cap;
-    }
-
-    len = strlen(word);
-    if (len >= MAX_WORD_LEN) {
-        len = MAX_WORD_LEN - 1;
-    }
-    memcpy(st->freqs[st->freq_count].word, word, len);
-    st->freqs[st->freq_count].word[len] = '\0';
-    st->freqs[st->freq_count].count = 1;
-    st->freq_count++;
-    return 0;
-}
-
-static int collect_words(TextStats *st, const char *src)
+/* 双状态扫描一行，把单词加入单词表；返回本行单词数，失败返回 -1 */
+static int collect_words(WordArray *wa, const char *src)
 {
     char token[MAX_WORD_LEN];
     int  tlen = 0;
@@ -197,7 +456,6 @@ static int collect_words(TextStats *st, const char *src)
 
     for (i = 0; src[i] != '\0'; i++) {
         unsigned char ch = (unsigned char)src[i];
-
         if (is_english_letter(ch)) {
             if (!in_word) {
                 in_word = 1;
@@ -208,17 +466,16 @@ static int collect_words(TextStats *st, const char *src)
             }
         } else if (in_word) {
             token[tlen] = '\0';
-            if (word_freq_add(st, token) < 0) {
+            if (!wa_add_count(wa, token, 1)) {
                 return -1;
             }
             word_cnt++;
             in_word = 0;
         }
     }
-
     if (in_word) {
         token[tlen] = '\0';
-        if (word_freq_add(st, token) < 0) {
+        if (!wa_add_count(wa, token, 1)) {
             return -1;
         }
         word_cnt++;
@@ -226,16 +483,15 @@ static int collect_words(TextStats *st, const char *src)
     return word_cnt;
 }
 
-static int text_stats_add_line(TextStats *st, const char *raw)
+static int add_line_range(TextStats *st, WordArray *wa,
+                          const char *text, size_t len)
 {
     LineStat *ln;
-    size_t len = strlen(raw);
-    int words;
+    size_t i;
 
     if (ensure_line_capacity(st) != 0) {
-        return -1;
+        return 0;
     }
-
     ln = &st->lines[st->line_count];
     ln->raw = (char *)malloc(len + 1);
     ln->converted = (char *)malloc(len + 1);
@@ -244,99 +500,32 @@ static int text_stats_add_line(TextStats *st, const char *raw)
         free(ln->converted);
         ln->raw = NULL;
         ln->converted = NULL;
-        return -1;
+        return 0;
+    }
+    memcpy(ln->raw, text, len);
+    ln->raw[len] = '\0';
+    while (len > 0 && ln->raw[len - 1] == '\r') {
+        ln->raw[--len] = '\0';
     }
     st->line_count++;
-    memcpy(ln->raw, raw, len + 1);
-
     ln->line_no = st->line_count;
     ln->char_count = (long)len;
-    count_and_convert(raw, ln->converted, &ln->upper_cnt, &ln->lower_cnt);
-
-    words = collect_words(st, raw);
-    if (words < 0) {
-        return -1;
+    count_and_convert(ln->raw, ln->converted, &ln->upper_cnt, &ln->lower_cnt);
+    ln->word_cnt = collect_words(wa, ln->raw);
+    if (ln->word_cnt < 0) {
+        return 0;
     }
-    ln->word_cnt = words;
-
     st->total_chars += ln->char_count;
     st->total_upper += ln->upper_cnt;
     st->total_lower += ln->lower_cnt;
     st->total_words += ln->word_cnt;
-    return 0;
-}
-
-/* 通用输入：读取一行任意内容（调用者 free） */
-
-static int read_line(FILE *fp, char **out)
-{
-    size_t cap = 256;
-    size_t len = 0;
-    char  *buf = (char *)malloc(cap);
-
-    *out = NULL;
-    if (buf == NULL) {
-        return -1;
-    }
-
-    for (;;) {
-        if (cap - len < 2) {
-            char *tmp = (char *)realloc(buf, cap * 2);
-            if (tmp == NULL) {
-                free(buf);
-                return -1;
-            }
-            buf = tmp;
-            cap *= 2;
-        }
-        if (fgets(buf + len, (int)(cap - len), fp) == NULL) {
-            if (len == 0) {
-                free(buf);
-                return feof(fp) ? 0 : -1;
-            }
-            break;
-        }
-        len += strlen(buf + len);
-        if (len > 0 && buf[len - 1] == '\n') {
-            len--;
-            break;
-        }
-    }
-
-    if (len > 0 && buf[len - 1] == '\r') {
-        len--;
-    }
-    buf[len] = '\0';
-    *out = buf;
+    (void)i;
     return 1;
 }
 
-static char *prompt_line(const char *prompt)
-{
-    char *line = NULL;
-
-    if (prompt != NULL) {
-        printf("%s", prompt);
-    }
-    fflush(stdout);
-    if (read_line(stdin, &line) <= 0) {
-        free(line);
-        return NULL;
-    }
-    return line;
-}
-
-/* 整篇文本的载入、修改与保存 */
-
-static char *dup_string(const char *s)
-{
-    size_t len = strlen(s);
-    char *p = (char *)malloc(len + 1);
-    if (p != NULL) {
-        memcpy(p, s, len + 1);
-    }
-    return p;
-}
+/* ------------------------------------------------------------------ */
+/* 文本（Document）的载入                                              */
+/* ------------------------------------------------------------------ */
 
 static void doc_init(Document *doc)
 {
@@ -391,11 +580,10 @@ static int doc_set(Document *doc, const char *data, size_t len)
     return 0;
 }
 
-/* 读取整个文件；成功返回 0 */
 static int doc_load_file(Document *doc, const char *path)
 {
     FILE *fp = fopen(path, "rb");
-    size_t cap = 4096;
+    size_t cap = 8192;
     size_t len = 0;
     char  *buf;
 
@@ -409,7 +597,6 @@ static int doc_load_file(Document *doc, const char *path)
         fprintf(stderr, "错误：内存不足。\n");
         return -1;
     }
-
     for (;;) {
         size_t n;
         if (len + 4096 + 1 > cap) {
@@ -437,337 +624,58 @@ static int doc_load_file(Document *doc, const char *path)
         }
     }
     fclose(fp);
-
     if (len >= 3 && (unsigned char)buf[0] == 0xEF &&
         (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF) {
         memmove(buf, buf + 3, len - 3);
         len -= 3;
     }
     buf[len] = '\0';
-
     if (doc_set(doc, buf, len) != 0) {
         free(buf);
         fprintf(stderr, "错误：内存不足。\n");
         return -1;
     }
     free(buf);
-
     free(doc->source);
-    doc->source = dup_string(path);
-    return 0;
-}
-
-static int doc_save(const Document *doc, const char *path)
-{
-    FILE *fp = fopen(path, "wb");
-
-    if (fp == NULL) {
-        fprintf(stderr, "错误：无法创建文件“%s”。\n", path);
-        return -1;
-    }
-    if (doc->length > 0 && fwrite(doc->text, 1, doc->length, fp) != doc->length) {
-        fclose(fp);
-        fprintf(stderr, "错误：写入文件“%s”失败。\n", path);
-        return -1;
-    }
-    if (fclose(fp) != 0) {
-        fprintf(stderr, "错误：关闭文件“%s”失败。\n", path);
-        return -1;
+    doc->source = (char *)malloc(strlen(path) + 1);
+    if (doc->source != NULL) {
+        strcpy(doc->source, path);
     }
     return 0;
 }
 
-/* 在字节位置 pos 处插入字符串 */
-static int doc_insert(Document *doc, size_t pos, const char *text)
-{
-    size_t n = strlen(text);
-
-    if (pos > doc->length) {
-        return -1;
-    }
-    if (doc_reserve(doc, doc->length + n + 1) != 0) {
-        return -1;
-    }
-    memmove(doc->text + pos + n, doc->text + pos, doc->length - pos + 1);
-    memcpy(doc->text + pos, text, n);
-    doc->length += n;
-    return 0;
-}
-
-/* 删除字节区间 [pos, pos+n) */
-static void doc_erase(Document *doc, size_t pos, size_t n)
-{
-    if (pos > doc->length || n > doc->length - pos) {
-        return;
-    }
-    memmove(doc->text + pos, doc->text + pos + n,
-            doc->length - pos - n + 1);
-    doc->length -= n;
-}
-
-/* 查找 needle 的全部匹配，返回位置数组（调用者 free） */
-static size_t *doc_find_all(const Document *doc, const char *needle,
-                            size_t *out_count)
-{
-    size_t nlen = strlen(needle);
-    size_t cap = 8;
-    size_t cnt = 0;
-    size_t i = 0;
-    size_t *pos;
-
-    *out_count = 0;
-    if (nlen == 0 || doc->length < nlen) {
-        return NULL;
-    }
-    pos = (size_t *)malloc(cap * sizeof(size_t));
-    if (pos == NULL) {
-        return NULL;
-    }
-
-    while (i + nlen <= doc->length) {
-        if (memcmp(doc->text + i, needle, nlen) == 0) {
-            if (cnt == cap) {
-                size_t *tmp = (size_t *)realloc(pos,
-                                                cap * 2 * sizeof(size_t));
-                if (tmp == NULL) {
-                    free(pos);
-                    return NULL;
-                }
-                pos = tmp;
-                cap *= 2;
-            }
-            pos[cnt++] = i;
-            i += nlen;
-        } else {
-            i++;
-        }
-    }
-    *out_count = cnt;
-    return pos;
-}
-
-/* 把字节位置 pos 处的 old_len 字节替换成 repl */
-static int doc_replace_at(Document *doc, size_t pos, size_t old_len,
-                          const char *repl)
-{
-    doc_erase(doc, pos, old_len);
-    return doc_insert(doc, pos, repl);
-}
-
-/* 替换全部匹配；返回替换次数，失败返回 -1 */
-static int doc_replace_all(Document *doc, const char *needle, const char *repl)
-{
-    size_t nlen = strlen(needle);
-    size_t rlen = strlen(repl);
-    size_t count = 0;
-    size_t *pos = doc_find_all(doc, needle, &count);
-    long long delta;
-    long long new_len;
-    char *buf;
-    size_t i;
-    size_t last = 0;
-    size_t out = 0;
-
-    if (pos == NULL || count == 0) {
-        free(pos);
-        return 0;
-    }
-
-    delta = (long long)count * ((long long)rlen - (long long)nlen);
-    new_len = (long long)doc->length + delta;
-    if (new_len < 0) {
-        free(pos);
-        return -1;
-    }
-    buf = (char *)malloc((size_t)new_len + 1);
-    if (buf == NULL) {
-        free(pos);
-        return -1;
-    }
-
-    for (i = 0; i < count; i++) {
-        size_t p = pos[i];
-        memcpy(buf + out, doc->text + last, p - last);
-        out += p - last;
-        memcpy(buf + out, repl, rlen);
-        out += rlen;
-        last = p + nlen;
-    }
-    memcpy(buf + out, doc->text + last, doc->length - last);
-    out += doc->length - last;
-    buf[out] = '\0';
-
-    free(doc->text);
-    doc->text = buf;
-    doc->length = out;
-    doc->capacity = out + 1;
-    free(pos);
-    return (int)count;
-}
-
-/* 删除所有非英文字母的字节，并用 sep 连接各单词 */
-static int doc_join_words(Document *doc, const char *sep)
-{
-    size_t seplen = strlen(sep);
-    size_t cap = doc->length + 16;
-    size_t len = 0;
-    size_t i = 0;
-    int    first = 1;
-    int    words = 0;
-    char  *buf = (char *)malloc(cap + seplen);
-
-    if (buf == NULL) {
-        return -1;
-    }
-
-    while (i < doc->length) {
-        if (is_english_letter((unsigned char)doc->text[i])) {
-            size_t start = i;
-            size_t wlen;
-            size_t need;
-
-            while (i < doc->length &&
-                   is_english_letter((unsigned char)doc->text[i])) {
-                i++;
-            }
-            wlen = i - start;
-            need = len + (first ? 0 : seplen) + wlen + 1;
-            if (need > cap) {
-                size_t new_cap = cap;
-                char *tmp;
-                while (new_cap < need) {
-                    new_cap *= 2;
-                }
-                tmp = (char *)realloc(buf, new_cap);
-                if (tmp == NULL) {
-                    free(buf);
-                    return -1;
-                }
-                buf = tmp;
-                cap = new_cap;
-            }
-            if (!first) {
-                memcpy(buf + len, sep, seplen);
-                len += seplen;
-            }
-            memcpy(buf + len, doc->text + start, wlen);
-            len += wlen;
-            first = 0;
-            words++;
-        } else {
-            i++;
-        }
-    }
-
-    buf[len] = '\0';
-    free(doc->text);
-    doc->text = buf;
-    doc->length = len;
-    doc->capacity = cap;
-    return words;
-}
-
-/* UTF-8 字符数（把每个首字节算作一个字符） */
-static size_t utf8_length(const char *s, size_t n)
-{
-    size_t i = 0;
-    size_t count = 0;
-
-    while (i < n) {
-        i++;
-        while (i < n && ((unsigned char)s[i] & 0xC0) == 0x80) {
-            i++;
-        }
-        count++;
-    }
-    return count;
-}
-
-/* 第 chars 个字符之前的字节偏移（chars 从 0 开始） */
-static size_t utf8_offset(const char *s, size_t n, size_t chars)
-{
-    size_t i = 0;
-    size_t count = 0;
-
-    while (i < n && count < chars) {
-        i++;
-        while (i < n && ((unsigned char)s[i] & 0xC0) == 0x80) {
-            i++;
-        }
-        count++;
-    }
-    return i;
-}
-
-/* 把字节位置转换为行号、列号（字符列，从 1 开始） */
-static void doc_locate(const Document *doc, size_t pos, int *line, int *col)
-{
-    size_t i = 0;
-
-    *line = 1;
-    *col = 1;
-    while (i < pos && i < doc->length) {
-        if (doc->text[i] == '\n') {
-            (*line)++;
-            *col = 1;
-            i++;
-        } else {
-            i++;
-            while (i < pos && i < doc->length &&
-                   ((unsigned char)doc->text[i] & 0xC0) == 0x80) {
-                i++;
-            }
-            (*col)++;
-        }
-    }
-}
-
-/* 从 Document 构建统计结果                                            */
-
-static int add_line_range(TextStats *st, const char *text, size_t len)
-{
-    char *line = (char *)malloc(len + 1);
-    int rc;
-
-    if (line == NULL) {
-        return -1;
-    }
-    memcpy(line, text, len);
-    line[len] = '\0';
-    while (len > 0 && line[len - 1] == '\r') {
-        line[--len] = '\0';
-    }
-    rc = text_stats_add_line(st, line);
-    free(line);
-    return rc;
-}
-
-static int build_stats(const Document *doc, TextStats *st)
+/* 把整篇文本拆成行，构建 TextStats 和 WordArray */
+static int analyze_document(const Document *doc, TextStats *st, WordArray *wa)
 {
     size_t i;
     size_t start = 0;
 
     text_stats_init(st);
+    wa_init(wa);
     for (i = 0; i < doc->length; i++) {
         if (doc->text[i] == '\n') {
-            if (add_line_range(st, doc->text + start, i - start) != 0) {
+            if (!add_line_range(st, wa, doc->text + start, i - start)) {
                 text_stats_free(st);
-                return -1;
+                wa_free(wa);
+                return 0;
             }
             start = i + 1;
         }
     }
     if (start < doc->length) {
-        if (add_line_range(st, doc->text + start,
-                           doc->length - start) != 0) {
+        if (!add_line_range(st, wa, doc->text + start,
+                            doc->length - start)) {
             text_stats_free(st);
-            return -1;
+            wa_free(wa);
+            return 0;
         }
     }
-    return 0;
+    return 1;
 }
 
-/* 统计结果的输出 */
+/* ------------------------------------------------------------------ */
+/* 统计结果输出                                                        */
+/* ------------------------------------------------------------------ */
 
 static void print_line_result(const LineStat *ln)
 {
@@ -777,45 +685,6 @@ static void print_line_result(const LineStat *ln)
     printf("小写字母个数：%d\n", ln->lower_cnt);
     printf("大小写转换后：%s\n", ln->converted);
     printf("英文单词数量：%d\n", ln->word_cnt);
-}
-
-static int cmp_word_freq(const void *a, const void *b)
-{
-    const WordFreq *x = (const WordFreq *)a;
-    const WordFreq *y = (const WordFreq *)b;
-
-    if (x->count != y->count) {
-        return y->count - x->count;
-    }
-    return strcmp(x->word, y->word);
-}
-
-static void print_word_freq(TextStats *st, int top_n)
-{
-    int i;
-    int n = st->freq_count;
-
-    if (n == 0) {
-        printf("\n（文本中没有英文单词，词频表为空。）\n");
-        return;
-    }
-    if (top_n <= 0) {
-        printf("\n（未指定要显示的高频词个数，跳过词频表。）\n");
-        return;
-    }
-    if (top_n > n) {
-        top_n = n;
-    }
-
-    qsort(st->freqs, (size_t)n, sizeof(WordFreq), cmp_word_freq);
-
-    printf("\n----------------- 高频单词 Top %d -----------------\n", top_n);
-    printf("  序号  单词                       出现次数\n");
-    printf("  ----  ------------------------  --------\n");
-    for (i = 0; i < top_n; i++) {
-        printf("  %4d  %-24s  %8d\n",
-               i + 1, st->freqs[i].word, st->freqs[i].count);
-    }
 }
 
 static void print_preview(const char *text)
@@ -835,7 +704,7 @@ static void print_preview(const char *text)
     }
 }
 
-static void print_file_summary(const TextStats *st, const char *label)
+static void print_text_summary(const TextStats *st, const char *label)
 {
     printf("\n================ 文本统计汇总 ================\n");
     printf("  数据来源　　　：%s\n", label);
@@ -844,7 +713,6 @@ static void print_file_summary(const TextStats *st, const char *label)
     printf("  大写字母总数　：%lld\n", st->total_upper);
     printf("  小写字母总数　：%lld\n", st->total_lower);
     printf("  英文单词总数　：%lld\n", st->total_words);
-    printf("  不同单词个数　：%d\n", st->freq_count);
 }
 
 static void print_line_table(const TextStats *st)
@@ -892,188 +760,70 @@ static int save_converted(const TextStats *st, const char *path)
     return 0;
 }
 
-/* 修改后的保存 */
+/* ------------------------------------------------------------------ */
+/* 单词表管理菜单                                                      */
+/* ------------------------------------------------------------------ */
 
-static void save_after_edit(Document *doc)
+static int read_count_value(const char *prompt, int *value)
 {
-    char *answer = prompt_line("\n是否把修改后的内容写入文件？(y/n): ");
-    char *path;
-    const char *target;
+    char *line = prompt_line(prompt);
+    int v;
 
-    if (answer == NULL) {
-        return;
-    }
-    if (answer[0] != 'y' && answer[0] != 'Y') {
-        free(answer);
-        return;
-    }
-    free(answer);
-
-    if (doc->source != NULL) {
-        printf("请输入输出文件路径（直接回车覆盖源文件：%s）：\n", doc->source);
-    } else {
-        printf("请输入输出文件路径（直接回车保存为 result.txt）：\n");
-    }
-    path = prompt_line("> ");
-    if (path == NULL) {
-        return;
-    }
-    if (path[0] != '\0') {
-        target = path;
-    } else {
-        target = doc->source != NULL ? doc->source : "result.txt";
-    }
-    if (doc_save(doc, target) == 0) {
-        printf("已写入文件：%s\n", target);
-    }
-    free(path);
-}
-
-/* 第二步菜单：数据处理 */
-
-/* 选择“第几个”：返回 1 表示成功，*index 为 0 表示全部 */
-static int ask_occurrence(size_t count, size_t *index)
-{
-    char *s = prompt_line("请选择第几个（0 表示全部）：\n> ");
-    char *end = NULL;
-    unsigned long v;
-
-    if (s == NULL) {
+    if (line == NULL) {
         return 0;
     }
-    v = strtoul(s, &end, 10);
-    if (end == s || *end != '\0' || v > count) {
-        printf("选择无效。\n");
-        free(s);
+    if (!parse_int(line, &v) || v < 1 || v > 1000000) {
+        printf("次数应为 1~1000000 的整数。\n");
+        free(line);
         return 0;
     }
-    free(s);
-    *index = (size_t)v;
+    free(line);
+    *value = v;
     return 1;
 }
 
-static void menu_insert(Document *doc)
+static void menu_add_word(WordArray *a)
 {
-    char *content;
-    char *pos_text;
-    char *end = NULL;
-    unsigned long pos;
-    size_t chars;
-    size_t byte;
+    char *line;
+    char word[MAX_WORD_LEN];
+    int count;
 
-    printf("\n===== 1. 增加数据 =====\n");
-    content = prompt_line("请输入要插入的内容：\n> ");
-    if (content == NULL) {
+    printf("\n===== 1. 增加单词 =====\n");
+    line = prompt_line("请输入要增加的单词（仅英文字母）：\n> ");
+    if (line == NULL) {
         return;
     }
-    chars = utf8_length(doc->text, doc->length);
-    printf("请输入插入位置（1~%zu，按字符计；1 表示插到最前面）：\n", chars + 1);
-    pos_text = prompt_line("> ");
-    if (pos_text == NULL) {
-        free(content);
+    if (!normalize_word(line, word, sizeof(word))) {
+        printf("单词只能由英文字母组成，长度不超过 %d。\n", MAX_WORD_LEN - 1);
+        free(line);
         return;
     }
-    pos = strtoul(pos_text, &end, 10);
-    if (end == pos_text || *end != '\0' || pos < 1 || pos > chars + 1) {
-        printf("位置无效。\n");
-        free(pos_text);
-        free(content);
+    free(line);
+    if (wa_find(a, word) >= 0) {
+        printf("单词“%s”已存在；如需修改次数请使用“修改单词”。\n", word);
         return;
     }
-    free(pos_text);
-
-    byte = utf8_offset(doc->text, doc->length, (size_t)pos - 1);
-    if (doc_insert(doc, byte, content) != 0) {
-        fprintf(stderr, "错误：内存不足，插入失败。\n");
-    } else {
-        printf("已在字符位置 %lu 插入内容，当前共 %zu 个字符。\n",
-               pos, utf8_length(doc->text, doc->length));
-        save_after_edit(doc);
+    if (!read_count_value("请输入出现次数（1~1000000）：\n> ", &count)) {
+        return;
     }
-    free(content);
+    if (!wa_reserve(a, a->size + 1)) {
+        printf("内存不足，增加失败。\n");
+        return;
+    }
+    copy_text(a->data[a->size].word, MAX_WORD_LEN, word);
+    a->data[a->size].count = count;
+    a->size++;
+    printf("已增加单词“%s”，出现次数 %d。\n", word, count);
 }
 
-static void delete_target(Document *doc)
-{
-    char *needle;
-    size_t count = 0;
-    size_t *pos;
-    size_t nlen;
-    size_t k;
-    size_t i;
-
-    needle = prompt_line("请输入要删除的内容：\n> ");
-    if (needle == NULL) {
-        return;
-    }
-    if (needle[0] == '\0') {
-        printf("要删除的内容不能为空。\n");
-        free(needle);
-        return;
-    }
-    nlen = strlen(needle);
-    pos = doc_find_all(doc, needle, &count);
-    if (count == 0) {
-        printf("未找到匹配内容。\n");
-        free(pos);
-        free(needle);
-        return;
-    }
-
-    printf("共找到 %zu 处匹配：\n", count);
-    for (i = 0; i < count; i++) {
-        int line, col;
-        doc_locate(doc, pos[i], &line, &col);
-        printf("  第%zu处：字符位置 %zu（第 %d 行第 %d 列）\n",
-               i + 1, utf8_length(doc->text, pos[i]) + 1, line, col);
-    }
-    if (!ask_occurrence(count, &k)) {
-        free(pos);
-        free(needle);
-        return;
-    }
-
-    if (k == 0) {
-        for (i = count; i > 0; i--) {
-            doc_erase(doc, pos[i - 1], nlen);
-        }
-        printf("已删除全部 %zu 处匹配内容。\n", count);
-    } else {
-        doc_erase(doc, pos[k - 1], nlen);
-        printf("已删除第 %zu 处匹配内容。\n", k);
-    }
-    save_after_edit(doc);
-    free(pos);
-    free(needle);
-}
-
-static void delete_non_words(Document *doc)
-{
-    char *sep;
-    int words;
-
-    sep = prompt_line("请输入连接单词用的内容（可以为空）：\n> ");
-    if (sep == NULL) {
-        return;
-    }
-    words = doc_join_words(doc, sep);
-    if (words < 0) {
-        fprintf(stderr, "错误：内存不足，操作失败。\n");
-    } else {
-        printf("已删除所有非单词内容，保留 %d 个单词。\n", words);
-        save_after_edit(doc);
-    }
-    free(sep);
-}
-
-static void menu_delete(Document *doc)
+static void menu_delete_word(WordArray *a)
 {
     for (;;) {
         char *choice;
 
-        printf("\n===== 2. 删除数据 =====\n");
-        printf("  1. 删除指定内容（第 N 个或全部）\n");
-        printf("  2. 删除所有非单词内容，并用指定内容连接单词\n");
+        printf("\n===== 2. 删除单词 =====\n");
+        printf("  1. 按单词删除\n");
+        printf("  2. 按位置删除\n");
         printf("  0. 返回\n");
         choice = prompt_line("请选择：");
         if (choice == NULL) {
@@ -1082,12 +832,37 @@ static void menu_delete(Document *doc)
         if (choice[0] == '0') {
             free(choice);
             return;
-        } else if (choice[0] == '1') {
+        }
+        if (choice[0] == '1') {
+            char *line;
+            char word[MAX_WORD_LEN];
             free(choice);
-            delete_target(doc);
+            line = prompt_line("请输入要删除的单词：\n> ");
+            if (line == NULL) {
+                return;
+            }
+            if (!normalize_word(line, word, sizeof(word))) {
+                printf("单词只能由英文字母组成。\n");
+            } else if (!wa_delete_word(a, word)) {
+                printf("单词表中没有“%s”。\n", word);
+            } else {
+                printf("已删除单词“%s”。\n", word);
+            }
+            free(line);
         } else if (choice[0] == '2') {
+            char *line;
+            int pos;
             free(choice);
-            delete_non_words(doc);
+            line = prompt_line("请输入要删除的位置（从 1 开始）：\n> ");
+            if (line == NULL) {
+                return;
+            }
+            if (!parse_int(line, &pos) || pos < 1 || pos > a->size) {
+                printf("位置无效。\n");
+            } else if (wa_delete_at(a, pos - 1)) {
+                printf("已删除第 %d 个单词。\n", pos);
+            }
+            free(line);
         } else {
             printf("无效的选择。\n");
             free(choice);
@@ -1095,120 +870,103 @@ static void menu_delete(Document *doc)
     }
 }
 
-static void menu_modify(Document *doc)
+static void menu_modify_word(WordArray *a)
 {
-    char *old_text;
-    char *new_text;
-    size_t count = 0;
-    size_t *pos;
-    size_t k;
-    size_t i;
+    char *line;
+    char old_word[MAX_WORD_LEN];
+    char new_word[MAX_WORD_LEN];
+    char answer[MAX_WORD_LEN];
+    int idx;
+    int count;
 
-    printf("\n===== 3. 修改数据 =====\n");
-    old_text = prompt_line("请输入要查找的内容：\n> ");
-    if (old_text == NULL) {
+    printf("\n===== 3. 修改单词 =====\n");
+    line = prompt_line("请输入要修改的单词：\n> ");
+    if (line == NULL) {
         return;
     }
-    if (old_text[0] == '\0') {
-        printf("查找内容不能为空。\n");
-        free(old_text);
+    if (!normalize_word(line, old_word, sizeof(old_word))) {
+        printf("单词只能由英文字母组成。\n");
+        free(line);
         return;
     }
-    new_text = prompt_line("请输入替换成的内容（可以为空）：\n> ");
-    if (new_text == NULL) {
-        free(old_text);
+    free(line);
+    idx = wa_find(a, old_word);
+    if (idx < 0) {
+        printf("单词表中没有“%s”。\n", old_word);
         return;
     }
+    printf("当前记录：单词“%s”，出现次数 %d。\n",
+           a->data[idx].word, a->data[idx].count);
 
-    pos = doc_find_all(doc, old_text, &count);
-    if (count == 0) {
-        printf("未找到匹配内容。\n");
-        free(pos);
-        free(new_text);
-        free(old_text);
+    line = prompt_line("请输入新单词（直接回车保持不变）：\n> ");
+    if (line == NULL) {
         return;
     }
-    printf("共找到 %zu 处匹配：\n", count);
-    for (i = 0; i < count; i++) {
-        int line, col;
-        doc_locate(doc, pos[i], &line, &col);
-        printf("  第%zu处：字符位置 %zu（第 %d 行第 %d 列）\n",
-               i + 1, utf8_length(doc->text, pos[i]) + 1, line, col);
-    }
-    if (!ask_occurrence(count, &k)) {
-        free(pos);
-        free(new_text);
-        free(old_text);
-        return;
-    }
-
-    if (k == 0) {
-        int replaced = doc_replace_all(doc, old_text, new_text);
-        if (replaced < 0) {
-            fprintf(stderr, "错误：内存不足，替换失败。\n");
+    if (line[0] != '\0') {
+        if (!normalize_word(line, new_word, sizeof(new_word))) {
+            printf("新单词无效，单词拼写保持不变。\n");
+        } else if (strcmp(new_word, old_word) != 0 &&
+                   wa_find(a, new_word) >= 0) {
+            printf("单词“%s”已存在，不能改为重复单词。\n", new_word);
         } else {
-            printf("已替换全部 %d 处匹配内容。\n", replaced);
-        }
-    } else {
-        if (doc_replace_at(doc, pos[k - 1], strlen(old_text), new_text) != 0) {
-            fprintf(stderr, "错误：内存不足，替换失败。\n");
-        } else {
-            printf("已替换第 %zu 处匹配内容。\n", k);
+            copy_text(a->data[idx].word, MAX_WORD_LEN, new_word);
+            printf("单词已改为“%s”。\n", new_word);
         }
     }
-    save_after_edit(doc);
-    free(pos);
-    free(new_text);
-    free(old_text);
+    free(line);
+
+    printf("请输入新次数（直接回车保持不变）：\n> ");
+    line = prompt_line("");
+    if (line == NULL) {
+        return;
+    }
+    if (line[0] != '\0') {
+        if (!parse_int(line, &count) || count < 1 || count > 1000000) {
+            printf("次数无效，保持原值。\n");
+        } else {
+            a->data[idx].count = count;
+            printf("出现次数已改为 %d。\n", count);
+        }
+    }
+    free(line);
+    (void)answer;
 }
 
-static void menu_search(Document *doc)
+static void menu_query_word(const WordArray *a)
 {
-    char *needle;
-    size_t count = 0;
-    size_t *pos;
-    size_t i;
+    char *line;
+    char word[MAX_WORD_LEN];
+    int idx;
 
-    printf("\n===== 4. 查询数据 =====\n");
-    needle = prompt_line("请输入要查询的内容：\n> ");
-    if (needle == NULL) {
+    printf("\n===== 4. 查询单词 =====\n");
+    line = prompt_line("请输入要查询的单词：\n> ");
+    if (line == NULL) {
         return;
     }
-    if (needle[0] == '\0') {
-        printf("查询内容不能为空。\n");
-        free(needle);
+    if (!normalize_word(line, word, sizeof(word))) {
+        printf("单词只能由英文字母组成。\n");
+        free(line);
         return;
     }
-
-    pos = doc_find_all(doc, needle, &count);
-    if (count == 0) {
-        printf("未找到匹配内容。\n");
+    free(line);
+    idx = wa_find(a, word);
+    if (idx < 0) {
+        printf("单词表中没有“%s”。\n", word);
     } else {
-        printf("共找到 %zu 处匹配：\n", count);
-        for (i = 0; i < count; i++) {
-            int line, col;
-            doc_locate(doc, pos[i], &line, &col);
-            printf("  第%zu处：字符位置 %zu，第 %d 行第 %d 列，字节偏移 %zu\n",
-                   i + 1, utf8_length(doc->text, pos[i]) + 1,
-                   line, col, pos[i]);
-        }
+        printf("找到第 %d 个单词：“%s”，出现次数 %d。\n",
+               idx + 1, a->data[idx].word, a->data[idx].count);
     }
-    free(pos);
-    free(needle);
 }
 
-/* 统计子菜单：保留原先的全部统计功能 */
-static void menu_statistics(Document *doc)
+static void menu_show_words(WordArray *a)
 {
     for (;;) {
         char *choice;
 
-        printf("\n===== 5. 统计功能 =====\n");
-        printf("  1. 大小写字母统计与大小写互换（逐行）\n");
-        printf("  2. 英文单词数量\n");
-        printf("  3. 高频单词 Top %d\n", TOP_WORDS);
-        printf("  4. 全文汇总与逐行明细\n");
-        printf("  5. 另存大小写转换后的全文\n");
+        printf("\n===== 5. 显示单词表 =====\n");
+        printf("  1. 按频次降序显示\n");
+        printf("  2. 按单词升序显示\n");
+        printf("  3. 按当前顺序显示\n");
         printf("  0. 返回\n");
         choice = prompt_line("请选择：");
         if (choice == NULL) {
@@ -1218,52 +976,14 @@ static void menu_statistics(Document *doc)
             free(choice);
             return;
         }
-
-        if (choice[0] >= '1' && choice[0] <= '5') {
-            TextStats st;
-            const char *label = doc->source != NULL ? doc->source : "手动输入";
-            int ok = build_stats(doc, &st) == 0;
-
-            if (!ok) {
-                fprintf(stderr, "错误：内存不足，统计失败。\n");
-                free(choice);
-                continue;
-            }
-            if (choice[0] == '1') {
-                int i;
-                int n = st.line_count < LINE_PRINT_MAX ?
-                        st.line_count : LINE_PRINT_MAX;
-                printf("\n大写字母总数：%lld　小写字母总数：%lld\n",
-                       st.total_upper, st.total_lower);
-                for (i = 0; i < n; i++) {
-                    print_line_result(&st.lines[i]);
-                }
-                if (st.line_count > n) {
-                    printf("\n……（其余 %d 行略）\n", st.line_count - n);
-                }
-            } else if (choice[0] == '2') {
-                printf("\n英文单词总数：%lld\n", st.total_words);
-            } else if (choice[0] == '3') {
-                print_word_freq(&st, TOP_WORDS);
-            } else if (choice[0] == '4') {
-                print_file_summary(&st, label);
-                print_line_table(&st);
-            } else {
-                char *path = prompt_line(
-                    "\n请输入保存路径（直接回车保存为 converted.txt）：\n> ");
-                const char *target;
-                if (path == NULL) {
-                    text_stats_free(&st);
-                    free(choice);
-                    continue;
-                }
-                target = path[0] != '\0' ? path : "converted.txt";
-                if (save_converted(&st, target) == 0) {
-                    printf("大小写转换后的全文已保存到：%s\n", target);
-                }
-                free(path);
-            }
-            text_stats_free(&st);
+        if (choice[0] == '1') {
+            wa_sort_by_count(a);
+            wa_display(a);
+        } else if (choice[0] == '2') {
+            wa_sort_by_word(a);
+            wa_display(a);
+        } else if (choice[0] == '3') {
+            wa_display(a);
         } else {
             printf("无效的选择。\n");
         }
@@ -1271,49 +991,134 @@ static void menu_statistics(Document *doc)
     }
 }
 
-static void menu_data(Document *doc)
+/* 原统计功能子菜单 */
+static void menu_original(const TextStats *st, const char *label)
 {
     for (;;) {
         char *choice;
 
-        printf("\n============ 第二步：数据处理 ============\n");
-        printf("  当前数据来源：%s\n",
-               doc->source != NULL ? doc->source : "手动输入");
-        printf("  当前内容长度：%zu 个字符 / %zu 字节\n",
-               utf8_length(doc->text, doc->length), doc->length);
-        printf("  1. 增加数据（在指定字符位置插入）\n");
-        printf("  2. 删除数据\n");
-        printf("  3. 修改数据\n");
-        printf("  4. 查询数据\n");
-        printf("  5. 统计功能（大小写 / 单词 / 词频 / 明细）\n");
-        printf("  0. 退出（返回数据来源选择）\n");
+        printf("\n===== 7. 原统计功能 =====\n");
+        printf("  1. 大小写字母统计与大小写互换（逐行）\n");
+        printf("  2. 英文单词数量\n");
+        printf("  3. 全文汇总与逐行明细\n");
+        printf("  4. 另存大小写转换后的全文\n");
+        printf("  0. 返回\n");
         choice = prompt_line("请选择：");
         if (choice == NULL) {
             return;
         }
+        if (choice[0] == '0') {
+            free(choice);
+            return;
+        }
+        if (choice[0] == '1') {
+            int i;
+            int n = st->line_count < LINE_PRINT_MAX ?
+                    st->line_count : LINE_PRINT_MAX;
+            printf("\n大写字母总数：%lld　小写字母总数：%lld\n",
+                   st->total_upper, st->total_lower);
+            for (i = 0; i < n; i++) {
+                print_line_result(&st->lines[i]);
+            }
+            if (st->line_count > n) {
+                printf("\n……（其余 %d 行略）\n", st->line_count - n);
+            }
+        } else if (choice[0] == '2') {
+            printf("\n英文单词总数：%lld\n", st->total_words);
+        } else if (choice[0] == '3') {
+            print_text_summary(st, label);
+            print_line_table(st);
+        } else if (choice[0] == '4') {
+            char *path = prompt_line(
+                "\n请输入保存路径（直接回车保存为 converted.txt）：\n> ");
+            const char *target;
+            if (path == NULL) {
+                free(choice);
+                continue;
+            }
+            target = path[0] != '\0' ? path : "converted.txt";
+            if (save_converted(st, target) == 0) {
+                printf("大小写转换后的全文已保存到：%s\n", target);
+            }
+            free(path);
+        } else {
+            printf("无效的选择。\n");
+        }
+        free(choice);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 两级菜单                                                            */
+/* ------------------------------------------------------------------ */
+
+static void menu_data(Document *doc)
+{
+    TextStats st;
+    WordArray wa;
+    int ok;
+    const char *label;
+
+    ok = analyze_document(doc, &st, &wa);
+    if (!ok) {
+        fprintf(stderr, "错误：分析文本失败（内存不足）。\n");
+        return;
+    }
+    label = doc->source != NULL ? doc->source : "手动输入";
+
+    for (;;) {
+        char *choice;
+
+        printf("\n============ 第二步：单词表管理 ============\n");
+        printf("  数据来源：%s\n", label);
+        printf("  文本长度：%zu 字节\n", doc->length);
+        printf("  单词表　：%d 个不同单词，共 %lld 次\n",
+               wa.size, wa_total(&wa));
+        printf("  1. 增加单词\n");
+        printf("  2. 删除单词\n");
+        printf("  3. 修改单词\n");
+        printf("  4. 查询单词\n");
+        printf("  5. 显示单词表（可选排序）\n");
+        printf("  6. 单词表统计\n");
+        printf("  7. 原统计功能（大小写 / 单词数量 / 明细 / 另存）\n");
+        printf("  0. 退出（返回数据来源选择）\n");
+        choice = prompt_line("请选择：");
+        if (choice == NULL) {
+            break;
+        }
         switch (choice[0]) {
         case '0':
             free(choice);
+            text_stats_free(&st);
+            wa_free(&wa);
             return;
         case '1':
             free(choice);
-            menu_insert(doc);
+            menu_add_word(&wa);
             break;
         case '2':
             free(choice);
-            menu_delete(doc);
+            menu_delete_word(&wa);
             break;
         case '3':
             free(choice);
-            menu_modify(doc);
+            menu_modify_word(&wa);
             break;
         case '4':
             free(choice);
-            menu_search(doc);
+            menu_query_word(&wa);
             break;
         case '5':
             free(choice);
-            menu_statistics(doc);
+            menu_show_words(&wa);
+            break;
+        case '6':
+            free(choice);
+            print_table_stats(&wa);
+            break;
+        case '7':
+            free(choice);
+            menu_original(&st, label);
             break;
         default:
             printf("无效的选择。\n");
@@ -1321,9 +1126,9 @@ static void menu_data(Document *doc)
             break;
         }
     }
+    text_stats_free(&st);
+    wa_free(&wa);
 }
-
-/* 第一步菜单：选择数据来源 */
 
 static int menu_source(Document *doc)
 {
@@ -1378,7 +1183,6 @@ static int menu_source(Document *doc)
     }
 }
 
-/* 程序入口 */
 int main(void)
 {
     Document doc;
@@ -1390,7 +1194,7 @@ int main(void)
     }
 
     printf("==================================================\n");
-    printf("          单词统计与文本处理程序\n");
+    printf("        单词统计与单词表管理系统（结构体数组）\n");
     printf("==================================================\n");
 
     while (menu_source(&doc)) {

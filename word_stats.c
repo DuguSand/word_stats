@@ -1,19 +1,10 @@
 /*
  * 《C语言程序设计(强)》课程研讨报告 —— 选题：统计单词数量
- * 结构体数组版：单词统计与单词表管理系统
+ * 结构体数组版：单词统计与单词表管理
  *
- * 在保留原单词任务三项基本功能（大小写字母统计、大小写互换、英文单词计数）
- * 的基础上，用结构体数组保存单词记录：
- *
- *   Word       : 一个单词及其出现次数
- *   WordArray  : 用指针管理堆上的 Word 结构体数组（data / size / capacity）
- *
- * 菜单分两步：
- *   第一步：选择数据来源（手动输入一行 / 读取文本文件）；
- *   第二步：单词表管理（增加、删除、修改、查询、排序显示、统计），
- *           以及原有的统计功能（大小写统计与互换、单词数量、逐行明细、另存）。
- *
- * 所有数组都在堆区按需扩容，程序不使用全局变量；只依赖 ISO C11 标准库。
+ * Word       : 单词及其出现次数
+ * WordArray  : 堆上的 Word 结构体数组（data / size / capacity）
+ * 菜单：选择数据来源 → 单词表管理（增删改查、排序、统计）与文本统计。
  */
 
 #include <stdio.h>
@@ -68,9 +59,7 @@ typedef struct {
     char  *source;             /* 文件路径；手动输入时为 NULL */
 } Document;
 
-/* ------------------------------------------------------------------ */
-/* 输入辅助                                                            */
-/* ------------------------------------------------------------------ */
+/* 输入辅助 */
 
 static int read_line(FILE *fp, char **out)
 {
@@ -150,9 +139,7 @@ static int parse_int(const char *s, int *value)
     return 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* 字符判断与大小写转换                                                */
-/* ------------------------------------------------------------------ */
+/* 字符判断与大小写转换 */
 
 static int is_upper_letter(unsigned char ch)
 {
@@ -219,9 +206,7 @@ static int normalize_word(const char *src, char *dst, size_t size)
     return 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* 单词表：结构体数组的初始化、扩容、增删改查                          */
-/* ------------------------------------------------------------------ */
+/* 单词表：结构体数组的初始化、扩容、增删改查 */
 
 static void wa_init(WordArray *a)
 {
@@ -407,9 +392,7 @@ static void print_table_stats(const WordArray *a)
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* 文本统计结构                                                        */
-/* ------------------------------------------------------------------ */
+/* 文本统计结构 */
 
 static void text_stats_init(TextStats *st)
 {
@@ -523,9 +506,7 @@ static int add_line_range(TextStats *st, WordArray *wa,
     return 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* 文本（Document）的载入                                              */
-/* ------------------------------------------------------------------ */
+/* 文本（Document）的载入 */
 
 static void doc_init(Document *doc)
 {
@@ -673,9 +654,7 @@ static int analyze_document(const Document *doc, TextStats *st, WordArray *wa)
     return 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* 统计结果输出                                                        */
-/* ------------------------------------------------------------------ */
+/* 统计结果输出 */
 
 static void print_line_result(const LineStat *ln)
 {
@@ -760,9 +739,7 @@ static int save_converted(const TextStats *st, const char *path)
     return 0;
 }
 
-/* ------------------------------------------------------------------ */
-/* 单词表管理菜单                                                      */
-/* ------------------------------------------------------------------ */
+/* 单词表管理菜单 */
 
 static int read_count_value(const char *prompt, int *value)
 {
@@ -922,7 +899,7 @@ static void menu_modify_word(WordArray *a)
     }
     if (line[0] != '\0') {
         if (!parse_int(line, &count) || count < 1 || count > 1000000) {
-            printf("次数无效，保持原值。\n");
+            printf("次数无效，保持不变。\n");
         } else {
             a->data[idx].count = count;
             printf("出现次数已改为 %d。\n", count);
@@ -991,13 +968,13 @@ static void menu_show_words(WordArray *a)
     }
 }
 
-/* 原统计功能子菜单 */
-static void menu_original(const TextStats *st, const char *label)
+/* 文本统计子菜单 */
+static void menu_text_stats(const TextStats *st, const char *label)
 {
     for (;;) {
         char *choice;
 
-        printf("\n===== 7. 原统计功能 =====\n");
+        printf("\n===== 7. 文本统计 =====\n");
         printf("  1. 大小写字母统计与大小写互换（逐行）\n");
         printf("  2. 英文单词数量\n");
         printf("  3. 全文汇总与逐行明细\n");
@@ -1048,9 +1025,7 @@ static void menu_original(const TextStats *st, const char *label)
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* 两级菜单                                                            */
-/* ------------------------------------------------------------------ */
+/* 两级菜单 */
 
 static void menu_data(Document *doc)
 {
@@ -1080,7 +1055,7 @@ static void menu_data(Document *doc)
         printf("  4. 查询单词\n");
         printf("  5. 显示单词表（可选排序）\n");
         printf("  6. 单词表统计\n");
-        printf("  7. 原统计功能（大小写 / 单词数量 / 明细 / 另存）\n");
+        printf("  7. 文本统计（大小写 / 单词数量 / 明细 / 另存）\n");
         printf("  0. 退出（返回数据来源选择）\n");
         choice = prompt_line("请选择：");
         if (choice == NULL) {
@@ -1118,7 +1093,7 @@ static void menu_data(Document *doc)
             break;
         case '7':
             free(choice);
-            menu_original(&st, label);
+            menu_text_stats(&st, label);
             break;
         default:
             printf("无效的选择。\n");

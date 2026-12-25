@@ -1,1 +1,15 @@
+# 本地报告文档
 *.docx
+
+# 构建产物（可执行文件只随 GitHub Release 提供）
+*.o
+*.obj
+*.exe
+*.pdb
+*.ilk
+word_stats
+word_stats_gui
+
+# 编辑器 / 工具配置
+.vs/
+*.user

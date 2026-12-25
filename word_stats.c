@@ -11,57 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_WORD_LEN   64      /* 单个单词最大长度（含 '\0'） */
-#define LINE_PRINT_MAX 20      /* 逐行明细最多显示的行数 */
-#define PREVIEW_LEN    48      /* 逐行明细中内容预览的最大字节数 */
-#define INIT_WORD_CAP  16      /* 单词表初始容量 */
-
-/* 一个单词及其出现次数 */
-typedef struct {
-    char word[MAX_WORD_LEN];   /* 统一转换为小写后的单词 */
-    int  count;                /* 出现次数 */
-} Word;
-
-/* 用指针管理堆上的单词结构体数组 */
-typedef struct {
-    Word *data;                /* 指向堆上的 Word 数组 */
-    int   size;                /* 当前单词数 */
-    int   capacity;            /* 当前容量 */
-} WordArray;
-
-/* 一行文本的分析结果 */
-typedef struct {
-    int   line_no;             /* 行号，从 1 开始 */
-    long  char_count;          /* 字符数（按字节计） */
-    int   upper_cnt;           /* 大写字母个数 */
-    int   lower_cnt;           /* 小写字母个数 */
-    int   word_cnt;            /* 英文单词个数 */
-    char *raw;                 /* 原始行内容 */
-    char *converted;           /* 大小写转换后的行内容 */
-} LineStat;
-
-/* 整篇文本的统计结果 */
-typedef struct {
-    LineStat *lines;
-    int       line_count;
-    int       line_cap;
-    long long total_chars;
-    long long total_upper;
-    long long total_lower;
-    long long total_words;
-} TextStats;
-
-/* 当前文本 */
-typedef struct {
-    char  *text;
-    size_t length;
-    size_t capacity;
-    char  *source;             /* 文件路径；手动输入时为 NULL */
-} Document;
+#include "word_stats.h"
 
 /* 输入辅助 */
 
-static int read_line(FILE *fp, char **out)
+int read_line(FILE *fp, char **out)
 {
     size_t cap = 256;
     size_t len = 0;
@@ -102,7 +56,7 @@ static int read_line(FILE *fp, char **out)
     return 1;
 }
 
-static char *prompt_line(const char *prompt)
+char *prompt_line(const char *prompt)
 {
     char *line = NULL;
 
@@ -115,7 +69,7 @@ static char *prompt_line(const char *prompt)
     return line;
 }
 
-static void copy_text(char *dst, size_t size, const char *src)
+void copy_text(char *dst, size_t size, const char *src)
 {
     if (size == 0) {
         return;
@@ -123,7 +77,7 @@ static void copy_text(char *dst, size_t size, const char *src)
     snprintf(dst, size, "%s", src);
 }
 
-static int parse_int(const char *s, int *value)
+int parse_int(const char *s, int *value)
 {
     char *end = NULL;
     long v;
@@ -141,22 +95,22 @@ static int parse_int(const char *s, int *value)
 
 /* 字符判断与大小写转换 */
 
-static int is_upper_letter(unsigned char ch)
+int is_upper_letter(unsigned char ch)
 {
     return ch >= 'A' && ch <= 'Z';
 }
 
-static int is_lower_letter(unsigned char ch)
+int is_lower_letter(unsigned char ch)
 {
     return ch >= 'a' && ch <= 'z';
 }
 
-static int is_english_letter(unsigned char ch)
+int is_english_letter(unsigned char ch)
 {
     return is_upper_letter(ch) || is_lower_letter(ch);
 }
 
-static char to_lower_letter(unsigned char ch)
+char to_lower_letter(unsigned char ch)
 {
     if (is_upper_letter(ch)) {
         return (char)(ch + ('a' - 'A'));
@@ -164,7 +118,7 @@ static char to_lower_letter(unsigned char ch)
     return (char)ch;
 }
 
-static void count_and_convert(const char *src, char *dst,
+void count_and_convert(const char *src, char *dst,
                               int *upper_cnt, int *lower_cnt)
 {
     size_t i = 0;
@@ -187,7 +141,7 @@ static void count_and_convert(const char *src, char *dst,
 }
 
 /* 把用户输入的单词规范化为小写；成功返回 1 */
-static int normalize_word(const char *src, char *dst, size_t size)
+int normalize_word(const char *src, char *dst, size_t size)
 {
     size_t n = strlen(src);
     size_t i;
@@ -208,14 +162,14 @@ static int normalize_word(const char *src, char *dst, size_t size)
 
 /* 单词表：结构体数组的初始化、扩容、增删改查 */
 
-static void wa_init(WordArray *a)
+void wa_init(WordArray *a)
 {
     a->data = NULL;
     a->size = 0;
     a->capacity = 0;
 }
 
-static void wa_free(WordArray *a)
+void wa_free(WordArray *a)
 {
     free(a->data);
     a->data = NULL;
@@ -223,7 +177,7 @@ static void wa_free(WordArray *a)
     a->capacity = 0;
 }
 
-static int wa_reserve(WordArray *a, int need)
+int wa_reserve(WordArray *a, int need)
 {
     int cap;
     Word *p;
@@ -244,7 +198,7 @@ static int wa_reserve(WordArray *a, int need)
     return 1;
 }
 
-static int wa_find(const WordArray *a, const char *word)
+int wa_find(const WordArray *a, const char *word)
 {
     int i;
     for (i = 0; i < a->size; i++) {
@@ -256,7 +210,7 @@ static int wa_find(const WordArray *a, const char *word)
 }
 
 /* 分析文本时使用：存在则次数累加，不存在则追加到尾部 */
-static int wa_add_count(WordArray *a, const char *word, int count)
+int wa_add_count(WordArray *a, const char *word, int count)
 {
     int idx = wa_find(a, word);
     if (idx >= 0) {
@@ -272,7 +226,7 @@ static int wa_add_count(WordArray *a, const char *word, int count)
     return 1;
 }
 
-static int wa_delete_at(WordArray *a, int index)
+int wa_delete_at(WordArray *a, int index)
 {
     if (index < 0 || index >= a->size) {
         return 0;
@@ -283,7 +237,7 @@ static int wa_delete_at(WordArray *a, int index)
     return 1;
 }
 
-static int wa_delete_word(WordArray *a, const char *word)
+int wa_delete_word(WordArray *a, const char *word)
 {
     int idx = wa_find(a, word);
     if (idx < 0) {
@@ -292,7 +246,7 @@ static int wa_delete_word(WordArray *a, const char *word)
     return wa_delete_at(a, idx);
 }
 
-static long long wa_total(const WordArray *a)
+long long wa_total(const WordArray *a)
 {
     int i;
     long long total = 0;
@@ -302,14 +256,14 @@ static long long wa_total(const WordArray *a)
     return total;
 }
 
-static int cmp_word_asc(const void *p, const void *q)
+int cmp_word_asc(const void *p, const void *q)
 {
     const Word *x = (const Word *)p;
     const Word *y = (const Word *)q;
     return strcmp(x->word, y->word);
 }
 
-static int cmp_count_desc(const void *p, const void *q)
+int cmp_count_desc(const void *p, const void *q)
 {
     const Word *x = (const Word *)p;
     const Word *y = (const Word *)q;
@@ -323,21 +277,21 @@ static int cmp_count_desc(const void *p, const void *q)
     return strcmp(x->word, y->word);
 }
 
-static void wa_sort_by_word(WordArray *a)
+void wa_sort_by_word(WordArray *a)
 {
     if (a->size > 1) {
         qsort(a->data, (size_t)a->size, sizeof(Word), cmp_word_asc);
     }
 }
 
-static void wa_sort_by_count(WordArray *a)
+void wa_sort_by_count(WordArray *a)
 {
     if (a->size > 1) {
         qsort(a->data, (size_t)a->size, sizeof(Word), cmp_count_desc);
     }
 }
 
-static void wa_display(const WordArray *a)
+void wa_display(const WordArray *a)
 {
     int i;
 
@@ -354,7 +308,7 @@ static void wa_display(const WordArray *a)
     }
 }
 
-static void print_table_stats(const WordArray *a)
+void print_table_stats(const WordArray *a)
 {
     int i;
     int max_idx;
@@ -394,12 +348,12 @@ static void print_table_stats(const WordArray *a)
 
 /* 文本统计结构 */
 
-static void text_stats_init(TextStats *st)
+void text_stats_init(TextStats *st)
 {
     memset(st, 0, sizeof(*st));
 }
 
-static void text_stats_free(TextStats *st)
+void text_stats_free(TextStats *st)
 {
     int i;
     for (i = 0; i < st->line_count; i++) {
@@ -410,7 +364,7 @@ static void text_stats_free(TextStats *st)
     text_stats_init(st);
 }
 
-static int ensure_line_capacity(TextStats *st)
+int ensure_line_capacity(TextStats *st)
 {
     if (st->line_count < st->line_cap) {
         return 0;
@@ -429,7 +383,7 @@ static int ensure_line_capacity(TextStats *st)
 }
 
 /* 双状态扫描一行，把单词加入单词表；返回本行单词数，失败返回 -1 */
-static int collect_words(WordArray *wa, const char *src)
+int collect_words(WordArray *wa, const char *src)
 {
     char token[MAX_WORD_LEN];
     int  tlen = 0;
@@ -466,7 +420,7 @@ static int collect_words(WordArray *wa, const char *src)
     return word_cnt;
 }
 
-static int add_line_range(TextStats *st, WordArray *wa,
+int add_line_range(TextStats *st, WordArray *wa,
                           const char *text, size_t len)
 {
     LineStat *ln;
@@ -508,7 +462,7 @@ static int add_line_range(TextStats *st, WordArray *wa,
 
 /* 文本（Document）的载入 */
 
-static void doc_init(Document *doc)
+void doc_init(Document *doc)
 {
     doc->text = (char *)malloc(1);
     doc->length = 0;
@@ -519,7 +473,7 @@ static void doc_init(Document *doc)
     }
 }
 
-static void doc_free(Document *doc)
+void doc_free(Document *doc)
 {
     free(doc->text);
     free(doc->source);
@@ -529,7 +483,7 @@ static void doc_free(Document *doc)
     doc->capacity = 0;
 }
 
-static int doc_reserve(Document *doc, size_t need)
+int doc_reserve(Document *doc, size_t need)
 {
     size_t cap;
     char *tmp;
@@ -550,7 +504,7 @@ static int doc_reserve(Document *doc, size_t need)
     return 0;
 }
 
-static int doc_set(Document *doc, const char *data, size_t len)
+int doc_set(Document *doc, const char *data, size_t len)
 {
     if (doc_reserve(doc, len + 1) != 0) {
         return -1;
@@ -561,7 +515,7 @@ static int doc_set(Document *doc, const char *data, size_t len)
     return 0;
 }
 
-static int doc_load_file(Document *doc, const char *path)
+int doc_load_file(Document *doc, const char *path)
 {
     FILE *fp = fopen(path, "rb");
     size_t cap = 8192;
@@ -626,7 +580,7 @@ static int doc_load_file(Document *doc, const char *path)
 }
 
 /* 把整篇文本拆成行，构建 TextStats 和 WordArray */
-static int analyze_document(const Document *doc, TextStats *st, WordArray *wa)
+int analyze_document(const Document *doc, TextStats *st, WordArray *wa)
 {
     size_t i;
     size_t start = 0;
@@ -656,7 +610,7 @@ static int analyze_document(const Document *doc, TextStats *st, WordArray *wa)
 
 /* 统计结果输出 */
 
-static void print_line_result(const LineStat *ln)
+void print_line_result(const LineStat *ln)
 {
     printf("\n-------------------- 第 %d 行 --------------------\n", ln->line_no);
     printf("原始字符串　：%s\n", ln->raw);
@@ -666,7 +620,7 @@ static void print_line_result(const LineStat *ln)
     printf("英文单词数量：%d\n", ln->word_cnt);
 }
 
-static void print_preview(const char *text)
+void print_preview(const char *text)
 {
     size_t len = strlen(text);
     size_t cut = len;
@@ -683,7 +637,7 @@ static void print_preview(const char *text)
     }
 }
 
-static void print_text_summary(const TextStats *st, const char *label)
+void print_text_summary(const TextStats *st, const char *label)
 {
     printf("\n================ 文本统计汇总 ================\n");
     printf("  数据来源　　　：%s\n", label);
@@ -694,7 +648,7 @@ static void print_text_summary(const TextStats *st, const char *label)
     printf("  英文单词总数　：%lld\n", st->total_words);
 }
 
-static void print_line_table(const TextStats *st)
+void print_line_table(const TextStats *st)
 {
     int i;
     int n;
@@ -719,7 +673,7 @@ static void print_line_table(const TextStats *st)
     }
 }
 
-static int save_converted(const TextStats *st, const char *path)
+int save_converted(const TextStats *st, const char *path)
 {
     FILE *fp = fopen(path, "wb");
     int i;
@@ -741,7 +695,7 @@ static int save_converted(const TextStats *st, const char *path)
 
 /* 单词表管理菜单 */
 
-static int read_count_value(const char *prompt, int *value)
+int read_count_value(const char *prompt, int *value)
 {
     char *line = prompt_line(prompt);
     int v;
@@ -759,7 +713,7 @@ static int read_count_value(const char *prompt, int *value)
     return 1;
 }
 
-static void menu_add_word(WordArray *a)
+void menu_add_word(WordArray *a)
 {
     char *line;
     char word[MAX_WORD_LEN];
@@ -793,7 +747,7 @@ static void menu_add_word(WordArray *a)
     printf("已增加单词“%s”，出现次数 %d。\n", word, count);
 }
 
-static void menu_delete_word(WordArray *a)
+void menu_delete_word(WordArray *a)
 {
     for (;;) {
         char *choice;
@@ -847,7 +801,7 @@ static void menu_delete_word(WordArray *a)
     }
 }
 
-static void menu_modify_word(WordArray *a)
+void menu_modify_word(WordArray *a)
 {
     char *line;
     char old_word[MAX_WORD_LEN];
@@ -909,7 +863,7 @@ static void menu_modify_word(WordArray *a)
     (void)answer;
 }
 
-static void menu_query_word(const WordArray *a)
+void menu_query_word(const WordArray *a)
 {
     char *line;
     char word[MAX_WORD_LEN];
@@ -935,7 +889,7 @@ static void menu_query_word(const WordArray *a)
     }
 }
 
-static void menu_show_words(WordArray *a)
+void menu_show_words(WordArray *a)
 {
     for (;;) {
         char *choice;
@@ -969,7 +923,7 @@ static void menu_show_words(WordArray *a)
 }
 
 /* 文本统计子菜单 */
-static void menu_text_stats(const TextStats *st, const char *label)
+void menu_text_stats(const TextStats *st, const char *label)
 {
     for (;;) {
         char *choice;
@@ -1027,7 +981,7 @@ static void menu_text_stats(const TextStats *st, const char *label)
 
 /* 两级菜单 */
 
-static void menu_data(Document *doc)
+void menu_data(Document *doc)
 {
     TextStats st;
     WordArray wa;
@@ -1105,7 +1059,7 @@ static void menu_data(Document *doc)
     wa_free(&wa);
 }
 
-static int menu_source(Document *doc)
+int menu_source(Document *doc)
 {
     for (;;) {
         char *choice;

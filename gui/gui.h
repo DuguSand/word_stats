@@ -1,4 +1,4 @@
-#ifndef WORD_STATS_GUI_H
+﻿#ifndef WORD_STATS_GUI_H
 #define WORD_STATS_GUI_H
 
 #ifndef UNICODE
@@ -85,7 +85,7 @@ typedef struct {
 
     Document doc;
     TextStats stats;
-    WordArray words;
+    WordList words;
     int hasData;
     int suppressChange;
     int fromFile;

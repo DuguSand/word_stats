@@ -408,15 +408,16 @@ static void refresh_list(void)
     SendMessageW(g.hList, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(g.hList);
     if (g.hasData) {
-        for (i = 0; i < g.words.size; i++) {
+        const WordNode *node = g.words.head;
+        for (i = 0; node != NULL; node = node->next, i++) {
             wchar_t no[32];
             wchar_t word[80];
             wchar_t count[32];
             LVITEMW it;
 
             swprintf(no, 32, L"%d", i + 1);
-            ascii_to_w(g.words.data[i].word, word, 80);
-            swprintf(count, 32, L"%d", g.words.data[i].count);
+            ascii_to_w(node->word, word, 80);
+            swprintf(count, 32, L"%d", node->count);
             memset(&it, 0, sizeof(it));
             it.mask = LVIF_TEXT;
             it.iItem = i;
@@ -431,7 +432,7 @@ static void refresh_list(void)
     InvalidateRect(g.hwnd, NULL, TRUE);
 }
 
-/* 根据输入框中的文本重新构建 TextStats 与 WordArray（先释放旧数据） */
+/* 根据输入框中的文本重新构建 TextStats 与 WordList（先释放旧数据） */
 static int analyze_now(void)
 {
     wchar_t *wtext = read_edit_text();
@@ -458,7 +459,7 @@ static int analyze_now(void)
     free(u8);
 
     text_stats_free(&g.stats);
-    wa_free(&g.words);
+    wl_free(&g.words);
     ok = analyze_document(&g.doc, &g.stats, &g.words);
     if (!ok) {
         g.hasData = 0;
@@ -798,13 +799,19 @@ static void sync_highlight_with_selection(void)
     int truncated = 0;
     int count;
     wchar_t *wordw;
+    const WordNode *node;
 
     if (idx < 0 || idx >= g.words.size) {
         highlight_clear();
         return;
     }
-    count = highlight_word_in_text(g.words.data[idx].word, &total, &truncated);
-    wordw = u8_to_w(g.words.data[idx].word);
+    node = wl_node_at(&g.words, idx);
+    if (node == NULL) {
+        highlight_clear();
+        return;
+    }
+    count = highlight_word_in_text(node->word, &total, &truncated);
+    wordw = u8_to_w(node->word);
     if (count < 0) {
         set_status(COL_DANGER, L"内存不足，无法高亮单词。");
     } else if (total == 0) {
@@ -848,7 +855,7 @@ static void do_search_word(void)
     }
     free(u8);
     ascii_to_w(norm, word, 80);
-    idx = wa_find(&g.words, norm);
+    idx = wl_find(&g.words, norm);
     if (idx < 0) {
         swprintf(msg, 240, L"未找到单词“%ls”。", word);
         MessageBoxW(g.hwnd, msg, L"查询单词", MB_OK | MB_ICONINFORMATION);
@@ -860,7 +867,7 @@ static void do_search_word(void)
     ListView_EnsureVisible(g.hList, idx, FALSE);
     SetFocus(g.hList);
     set_status_fmt(COL_SUCCESS, L"找到第 %d 个单词“%ls”，出现次数 %d。",
-                   idx + 1, word, g.words.data[idx].count);
+                   idx + 1, word, wl_node_at(&g.words, idx)->count);
 }
 
 static void do_sort_change(void)
@@ -871,11 +878,11 @@ static void do_sort_change(void)
         return;
     }
     if (sel == 1) {
-        wa_sort_by_count(&g.words);
+        wl_sort_by_count(&g.words);
         refresh_list();
         set_status(COL_SUCCESS, L"已按频次降序排列单词表。");
     } else if (sel == 2) {
-        wa_sort_by_word(&g.words);
+        wl_sort_by_word(&g.words);
         refresh_list();
         set_status(COL_SUCCESS, L"已按单词升序排列单词表。");
     }
@@ -895,14 +902,14 @@ static void do_add_word(void)
         if (!gui_dialog_word(g.hwnd, 0, cur, count, &in)) {
             return;
         }
-        if (wa_find(&g.words, in.word) >= 0) {
+        if (wl_find(&g.words, in.word) >= 0) {
             MessageBoxW(g.hwnd, L"该单词已存在；如需修改次数，请使用“修改…”。",
                         L"增加单词", MB_OK | MB_ICONINFORMATION);
             strcpy(cur, in.word);
             count = in.count;
             continue;
         }
-        if (!wa_add_count(&g.words, in.word, in.count)) {
+        if (!wl_add_count(&g.words, in.word, in.count)) {
             show_error(L"内存不足，增加单词失败。");
             return;
         }
@@ -919,6 +926,7 @@ static void do_modify_word(void)
     char cur[MAX_WORD_LEN];
     int count;
     wchar_t word[80];
+    WordNode *node;
 
     if (!g.hasData) {
         return;
@@ -928,15 +936,19 @@ static void do_modify_word(void)
                     MB_OK | MB_ICONINFORMATION);
         return;
     }
-    memcpy(cur, g.words.data[idx].word, MAX_WORD_LEN);
-    count = g.words.data[idx].count;
+    node = wl_node_at(&g.words, idx);
+    if (node == NULL) {
+        return;
+    }
+    memcpy(cur, node->word, MAX_WORD_LEN);
+    count = node->count;
     for (;;) {
         WordInput in;
         int j;
         if (!gui_dialog_word(g.hwnd, 1, cur, count, &in)) {
             return;
         }
-        j = wa_find(&g.words, in.word);
+        j = wl_find(&g.words, in.word);
         if (j >= 0 && j != idx) {
             MessageBoxW(g.hwnd, L"该单词已存在，不能改成重复的单词。", L"修改单词",
                         MB_OK | MB_ICONINFORMATION);
@@ -944,8 +956,8 @@ static void do_modify_word(void)
             count = in.count;
             continue;
         }
-        memcpy(g.words.data[idx].word, in.word, strlen(in.word) + 1);
-        g.words.data[idx].count = in.count;
+        memcpy(node->word, in.word, strlen(in.word) + 1);
+        node->count = in.count;
         refresh_list();
         ListView_SetItemState(g.hList, idx, LVIS_SELECTED | LVIS_FOCUSED,
                               LVIS_SELECTED | LVIS_FOCUSED);
@@ -961,6 +973,7 @@ static void do_delete_word(void)
     int idx = selected_word_index();
     wchar_t word[80];
     wchar_t msg[220];
+    const WordNode *node;
 
     if (!g.hasData) {
         return;
@@ -970,12 +983,16 @@ static void do_delete_word(void)
                     MB_OK | MB_ICONINFORMATION);
         return;
     }
-    ascii_to_w(g.words.data[idx].word, word, 80);
+    node = wl_node_at(&g.words, idx);
+    if (node == NULL) {
+        return;
+    }
+    ascii_to_w(node->word, word, 80);
     swprintf(msg, 220, L"确定从单词表中删除“%ls”吗？", word);
     if (MessageBoxW(g.hwnd, msg, L"删除单词", MB_YESNO | MB_ICONQUESTION) != IDYES) {
         return;
     }
-    if (wa_delete_at(&g.words, idx)) {
+    if (wl_delete_at(&g.words, idx)) {
         refresh_list();
         set_status_fmt(COL_SUCCESS, L"已删除单词“%ls”。", word);
     }
@@ -1069,8 +1086,8 @@ static void paint_card(HDC hdc, const RECT *r)
 
 static void get_word_footer(wchar_t *line1, size_t n1, wchar_t *line2, size_t n2)
 {
-    int i;
-    int max_idx = 0;
+    const WordNode *node;
+    const WordNode *max_node = NULL;
     int once = 0;
     long long total;
     double avg;
@@ -1083,21 +1100,21 @@ static void get_word_footer(wchar_t *line1, size_t n1, wchar_t *line2, size_t n2
         line1[n1 - 1] = L'\0';
         return;
     }
-    total = wa_total(&g.words);
+    total = wl_total(&g.words);
     avg = (double)total / g.words.size;
-    for (i = 0; i < g.words.size; i++) {
-        if (g.words.data[i].count > g.words.data[max_idx].count) {
-            max_idx = i;
+    for (node = g.words.head; node != NULL; node = node->next) {
+        if (max_node == NULL || node->count > max_node->count) {
+            max_node = node;
         }
-        if (g.words.data[i].count == 1) {
+        if (node->count == 1) {
             once++;
         }
     }
     swprintf(line1, n1, L"不同单词 %d 个 · 总次数 %lld 次 · 平均 %.2f 次",
              g.words.size, total, avg);
-    ascii_to_w(g.words.data[max_idx].word, word, 80);
+    ascii_to_w(max_node->word, word, 80);
     swprintf(line2, n2, L"最高频：%ls（%d 次） · 仅出现 1 次的单词：%d 个",
-             word, g.words.data[max_idx].count, once);
+             word, max_node->count, once);
 }
 
 static void paint_main(HDC hdc, int W, int H)
@@ -1118,7 +1135,7 @@ static void paint_main(HDC hdc, int W, int H)
     /* 顶部标题 */
     draw_text_rect(hdc, 24, 12, 640, 32, L"单词统计与单词表管理系统", g.fTitle, COL_TEXT,
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    draw_text_rect(hdc, 24, 44, 640, 20, L"结构体数组 · 文本统计 · 单词表管理", g.fSmall,
+    draw_text_rect(hdc, 24, 44, 640, 20, L"单链表 · 文本统计 · 单词表管理", g.fSmall,
                    COL_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     /* 左侧文本卡片 */
@@ -1163,7 +1180,7 @@ static void paint_main(HDC hdc, int W, int H)
     draw_text_rect(hdc, L.rbottom.left + 16, L.rbottom.top + 10, 140, 24, L"单词表", g.fHeading,
                    COL_TEXT, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     swprintf(val, 64, L"%d 个单词 · 共 %lld 次", g.hasData ? g.words.size : 0,
-             g.hasData ? wa_total(&g.words) : (long long)0);
+             g.hasData ? wl_total(&g.words) : (long long)0);
     draw_text_rect(hdc, L.rbottom.left + 120, L.rbottom.top + 12, 256, 22, val, g.fSmall,
                    COL_MUTED, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
@@ -1542,7 +1559,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         KillTimer(hwnd, IDT_ANALYZE);
         doc_free(&g.doc);
         text_stats_free(&g.stats);
-        wa_free(&g.words);
+        wl_free(&g.words);
         free(highlight_ranges);
         highlight_ranges = NULL;
         highlight_cap = 0;
@@ -1609,7 +1626,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
 
     doc_init(&g.doc);
     text_stats_init(&g.stats);
-    wa_init(&g.words);
+    wl_init(&g.words);
 
     if (LoadLibraryW(L"Msftedit.dll") == NULL) {
         MessageBoxW(NULL, L"无法加载 Windows 自带 RichEdit 控件（Msftedit.dll），图形界面无法启动。",

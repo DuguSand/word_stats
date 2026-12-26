@@ -13,18 +13,20 @@
 #define MAX_WORD_LEN   64      /* 单个单词最大长度（含 '\0'） */
 #define LINE_PRINT_MAX 20      /* 逐行明细最多显示的行数 */
 #define PREVIEW_LEN    48      /* 内容预览的最大字节数 */
-#define INIT_WORD_CAP  16      /* 单词表初始容量 */
 
-typedef struct {
+/* 单链表结点：每个结点保存一个单词及其出现次数 */
+typedef struct WordNode {
     char word[MAX_WORD_LEN];   /* 统一转换为小写后的单词 */
     int  count;                /* 出现次数 */
-} Word;
+    struct WordNode *next;     /* 指向下一个结点 */
+} WordNode;
 
+/* 单词表：单链表的表头、表尾和结点数；表尾指针便于在尾部 O(1) 追加 */
 typedef struct {
-    Word *data;                /* 指向堆上的 Word 数组 */
-    int   size;                /* 当前单词数 */
-    int   capacity;            /* 当前容量 */
-} WordArray;
+    WordNode *head;
+    WordNode *tail;
+    int size;
+} WordList;
 
 typedef struct {
     int   line_no;
@@ -61,31 +63,32 @@ int is_english_letter(unsigned char ch);
 char to_lower_letter(unsigned char ch);
 void count_and_convert(const char *src, char *dst, int *upper_cnt, int *lower_cnt);
 int normalize_word(const char *src, char *dst, size_t size);
-int collect_words(WordArray *wa, const char *src);
-void wa_init(WordArray *a);
-void wa_free(WordArray *a);
-int wa_reserve(WordArray *a, int need);
-int wa_find(const WordArray *a, const char *word);
-int wa_add_count(WordArray *a, const char *word, int count);
-int wa_delete_at(WordArray *a, int index);
-int wa_delete_word(WordArray *a, const char *word);
-long long wa_total(const WordArray *a);
-int cmp_word_asc(const void *p, const void *q);
-int cmp_count_desc(const void *p, const void *q);
-void wa_sort_by_word(WordArray *a);
-void wa_sort_by_count(WordArray *a);
-void wa_display(const WordArray *a);
-void print_table_stats(const WordArray *a);
+int collect_words(WordList *list, const char *src);
+
+void wl_init(WordList *list);
+void wl_free(WordList *list);
+WordNode *wl_node_at(const WordList *list, int index);
+int wl_find(const WordList *list, const char *word);
+int wl_add_count(WordList *list, const char *word, int count);
+int wl_delete_at(WordList *list, int index);
+int wl_delete_word(WordList *list, const char *word);
+long long wl_total(const WordList *list);
+void wl_sort_by_word(WordList *list);
+void wl_sort_by_count(WordList *list);
+void wl_display(const WordList *list);
+void print_table_stats(const WordList *list);
+
 void text_stats_init(TextStats *st);
 void text_stats_free(TextStats *st);
 int ensure_line_capacity(TextStats *st);
-int add_line_range(TextStats *st, WordArray *wa, const char *text, size_t len);
-int analyze_document(const Document *doc, TextStats *st, WordArray *wa);
+int add_line_range(TextStats *st, WordList *list, const char *text, size_t len);
+int analyze_document(const Document *doc, TextStats *st, WordList *list);
 void print_line_result(const LineStat *ln);
 void print_preview(const char *text);
 void print_text_summary(const TextStats *st, const char *label);
 void print_line_table(const TextStats *st);
 int save_converted(const TextStats *st, const char *path);
+
 int read_line(FILE *fp, char **out);
 char *prompt_line(const char *prompt);
 void copy_text(char *dst, size_t size, const char *src);
@@ -96,11 +99,11 @@ int doc_reserve(Document *doc, size_t need);
 int doc_set(Document *doc, const char *data, size_t len);
 int doc_load_file(Document *doc, const char *path);
 int read_count_value(const char *prompt, int *value);
-void menu_add_word(WordArray *a);
-void menu_delete_word(WordArray *a);
-void menu_modify_word(WordArray *a);
-void menu_query_word(const WordArray *a);
-void menu_show_words(WordArray *a);
+void menu_add_word(WordList *list);
+void menu_delete_word(WordList *list);
+void menu_modify_word(WordList *list);
+void menu_query_word(const WordList *list);
+void menu_show_words(WordList *list);
 void menu_text_stats(const TextStats *st, const char *label);
 void menu_data(Document *doc);
 int menu_source(Document *doc);

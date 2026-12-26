@@ -1,9 +1,9 @@
 /*
  * 《C语言程序设计(强)》课程研讨报告 —— 选题：统计单词数量
- * 结构体数组版：单词统计与单词表管理
+ * 单链表版：单词统计与单词表管理
  *
- * Word       : 单词及其出现次数
- * WordArray  : 堆上的 Word 结构体数组（data / size / capacity）
+ * WordNode   : 单词及其出现次数的链表结点
+ * WordList   : 单链表（head / tail / size）
  * 菜单：选择数据来源 → 单词表管理（增删改查、排序、统计）与文本统计。
  */
 
@@ -160,190 +160,268 @@ int normalize_word(const char *src, char *dst, size_t size)
     return 1;
 }
 
-/* 单词表：结构体数组的初始化、扩容、增删改查 */
+/* 单词表：单链表的初始化、查找、插入、删除、排序和统计 */
 
-void wa_init(WordArray *a)
+void wl_init(WordList *list)
 {
-    a->data = NULL;
-    a->size = 0;
-    a->capacity = 0;
+    list->head = NULL;
+    list->tail = NULL;
+    list->size = 0;
 }
 
-void wa_free(WordArray *a)
+void wl_free(WordList *list)
 {
-    free(a->data);
-    a->data = NULL;
-    a->size = 0;
-    a->capacity = 0;
+    WordNode *cur = list->head;
+    while (cur != NULL) {
+        WordNode *next = cur->next;
+        free(cur);
+        cur = next;
+    }
+    list->head = NULL;
+    list->tail = NULL;
+    list->size = 0;
 }
 
-int wa_reserve(WordArray *a, int need)
+WordNode *wl_node_at(const WordList *list, int index)
 {
-    int cap;
-    Word *p;
+    WordNode *cur;
+    int i = 0;
 
-    if (need <= a->capacity) {
-        return 1;
+    if (index < 0 || index >= list->size) {
+        return NULL;
     }
-    cap = a->capacity > 0 ? a->capacity : INIT_WORD_CAP;
-    while (cap < need) {
-        cap *= 2;
+    cur = list->head;
+    while (cur != NULL && i < index) {
+        cur = cur->next;
+        i++;
     }
-    p = (Word *)realloc(a->data, (size_t)cap * sizeof(Word));
-    if (p == NULL) {
-        return 0;
-    }
-    a->data = p;
-    a->capacity = cap;
-    return 1;
+    return cur;
 }
 
-int wa_find(const WordArray *a, const char *word)
+int wl_find(const WordList *list, const char *word)
 {
-    int i;
-    for (i = 0; i < a->size; i++) {
-        if (strcmp(a->data[i].word, word) == 0) {
-            return i;
+    const WordNode *cur = list->head;
+    int index = 0;
+
+    while (cur != NULL) {
+        if (strcmp(cur->word, word) == 0) {
+            return index;
         }
+        cur = cur->next;
+        index++;
     }
     return -1;
 }
 
-/* 分析文本时使用：存在则次数累加，不存在则追加到尾部 */
-int wa_add_count(WordArray *a, const char *word, int count)
+/* 已存在则累加次数；不存在则分配新结点并追加到链表尾部 */
+int wl_add_count(WordList *list, const char *word, int count)
 {
-    int idx = wa_find(a, word);
-    if (idx >= 0) {
-        a->data[idx].count += count;
-        return 1;
+    WordNode *cur = list->head;
+    WordNode *node;
+
+    while (cur != NULL) {
+        if (strcmp(cur->word, word) == 0) {
+            cur->count += count;
+            return 1;
+        }
+        cur = cur->next;
     }
-    if (!wa_reserve(a, a->size + 1)) {
+    node = (WordNode *)malloc(sizeof(WordNode));
+    if (node == NULL) {
         return 0;
     }
-    copy_text(a->data[a->size].word, MAX_WORD_LEN, word);
-    a->data[a->size].count = count;
-    a->size++;
+    copy_text(node->word, MAX_WORD_LEN, word);
+    node->count = count;
+    node->next = NULL;
+    if (list->tail != NULL) {
+        list->tail->next = node;
+    } else {
+        list->head = node;
+    }
+    list->tail = node;
+    list->size++;
     return 1;
 }
 
-int wa_delete_at(WordArray *a, int index)
+int wl_delete_at(WordList *list, int index)
 {
-    if (index < 0 || index >= a->size) {
+    WordNode *prev = NULL;
+    WordNode *cur = list->head;
+    int i = 0;
+
+    if (index < 0 || index >= list->size) {
         return 0;
     }
-    memmove(a->data + index, a->data + index + 1,
-            (size_t)(a->size - index - 1) * sizeof(Word));
-    a->size--;
+    while (cur != NULL && i < index) {
+        prev = cur;
+        cur = cur->next;
+        i++;
+    }
+    if (cur == NULL) {
+        return 0;
+    }
+    if (prev != NULL) {
+        prev->next = cur->next;
+    } else {
+        list->head = cur->next;
+    }
+    if (list->tail == cur) {
+        list->tail = prev;
+    }
+    free(cur);
+    list->size--;
     return 1;
 }
 
-int wa_delete_word(WordArray *a, const char *word)
+int wl_delete_word(WordList *list, const char *word)
 {
-    int idx = wa_find(a, word);
+    int idx = wl_find(list, word);
     if (idx < 0) {
         return 0;
     }
-    return wa_delete_at(a, idx);
+    return wl_delete_at(list, idx);
 }
 
-long long wa_total(const WordArray *a)
+long long wl_total(const WordList *list)
 {
-    int i;
+    const WordNode *cur = list->head;
     long long total = 0;
-    for (i = 0; i < a->size; i++) {
-        total += a->data[i].count;
+
+    while (cur != NULL) {
+        total += cur->count;
+        cur = cur->next;
     }
     return total;
 }
 
-int cmp_word_asc(const void *p, const void *q)
+/* 单链表归并排序：只修改 next 指针，不复制结点数据 */
+static WordNode *merge_word_nodes(WordNode *a, WordNode *b, int by_count)
 {
-    const Word *x = (const Word *)p;
-    const Word *y = (const Word *)q;
-    return strcmp(x->word, y->word);
+    WordNode dummy;
+    WordNode *tail = &dummy;
+
+    dummy.next = NULL;
+    while (a != NULL && b != NULL) {
+        int take_a;
+        if (by_count) {
+            if (a->count != b->count) {
+                take_a = a->count > b->count;
+            } else {
+                take_a = strcmp(a->word, b->word) <= 0;
+            }
+        } else {
+            take_a = strcmp(a->word, b->word) <= 0;
+        }
+        if (take_a) {
+            tail->next = a;
+            a = a->next;
+        } else {
+            tail->next = b;
+            b = b->next;
+        }
+        tail = tail->next;
+    }
+    tail->next = (a != NULL) ? a : b;
+    return dummy.next;
 }
 
-int cmp_count_desc(const void *p, const void *q)
+static WordNode *sort_word_nodes(WordNode *head, int by_count)
 {
-    const Word *x = (const Word *)p;
-    const Word *y = (const Word *)q;
+    WordNode *slow;
+    WordNode *fast;
+    WordNode *right;
 
-    if (x->count < y->count) {
-        return 1;
+    if (head == NULL || head->next == NULL) {
+        return head;
     }
-    if (x->count > y->count) {
-        return -1;
+    slow = head;
+    fast = head->next;
+    while (fast != NULL && fast->next != NULL) {
+        slow = slow->next;
+        fast = fast->next->next;
     }
-    return strcmp(x->word, y->word);
+    right = slow->next;
+    slow->next = NULL;
+    return merge_word_nodes(sort_word_nodes(head, by_count),
+                            sort_word_nodes(right, by_count), by_count);
 }
 
-void wa_sort_by_word(WordArray *a)
+static void wl_finish_sort(WordList *list)
 {
-    if (a->size > 1) {
-        qsort(a->data, (size_t)a->size, sizeof(Word), cmp_word_asc);
+    WordNode *cur;
+
+    list->tail = NULL;
+    if (list->head == NULL) {
+        return;
     }
+    cur = list->head;
+    while (cur->next != NULL) {
+        cur = cur->next;
+    }
+    list->tail = cur;
 }
 
-void wa_sort_by_count(WordArray *a)
+void wl_sort_by_word(WordList *list)
 {
-    if (a->size > 1) {
-        qsort(a->data, (size_t)a->size, sizeof(Word), cmp_count_desc);
-    }
+    list->head = sort_word_nodes(list->head, 0);
+    wl_finish_sort(list);
 }
 
-void wa_display(const WordArray *a)
+void wl_sort_by_count(WordList *list)
 {
-    int i;
+    list->head = sort_word_nodes(list->head, 1);
+    wl_finish_sort(list);
+}
 
-    if (a->size == 0) {
+void wl_display(const WordList *list)
+{
+    const WordNode *cur = list->head;
+    int i = 0;
+
+    if (list->size == 0) {
         printf("单词表为空。\n");
         return;
     }
-    printf("\n当前共有 %d 个不同单词：\n", a->size);
+    printf("\n当前共有 %d 个不同单词：\n", list->size);
     printf(" 序号  单词                       出现次数\n");
     printf(" ----  ------------------------  --------\n");
-    for (i = 0; i < a->size; i++) {
-        printf(" %4d  %-24s  %8d\n",
-               i + 1, a->data[i].word, a->data[i].count);
+    while (cur != NULL) {
+        printf(" %4d  %-24s  %8d\n", i + 1, cur->word, cur->count);
+        cur = cur->next;
+        i++;
     }
 }
 
-void print_table_stats(const WordArray *a)
+void print_table_stats(const WordList *list)
 {
-    int i;
-    int max_idx;
+    const WordNode *cur = list->head;
+    const WordNode *max_node = NULL;
+    int once = 0;
     long long total;
     double avg;
 
-    if (a->size == 0) {
+    if (list->size == 0) {
         printf("单词表为空，无法统计。\n");
         return;
     }
-    total = wa_total(a);
-    avg = (double)total / a->size;
-    max_idx = 0;
-    for (i = 1; i < a->size; i++) {
-        if (a->data[i].count > a->data[max_idx].count) {
-            max_idx = i;
+    total = wl_total(list);
+    avg = (double)total / list->size;
+    while (cur != NULL) {
+        if (max_node == NULL || cur->count > max_node->count) {
+            max_node = cur;
         }
+        if (cur->count == 1) {
+            once++;
+        }
+        cur = cur->next;
     }
 
     printf("\n================ 单词表统计 ================\n");
-    printf("  不同单词数  ：%d\n", a->size);
+    printf("  不同单词数  ：%d\n", list->size);
     printf("  单词总次数  ：%lld\n", total);
     printf("  平均次数    ：%.2f\n", avg);
-    printf("  最高频单词  ：%s（%d 次）\n",
-           a->data[max_idx].word, a->data[max_idx].count);
-    printf("  只出现 1 次的单词数：");
-    {
-        int once = 0;
-        for (i = 0; i < a->size; i++) {
-            if (a->data[i].count == 1) {
-                once++;
-            }
-        }
-        printf("%d\n", once);
-    }
+    printf("  最高频单词  ：%s（%d 次）\n", max_node->word, max_node->count);
+    printf("  只出现 1 次的单词数：%d\n", once);
 }
 
 /* 文本统计结构 */
@@ -383,7 +461,7 @@ int ensure_line_capacity(TextStats *st)
 }
 
 /* 双状态扫描一行，把单词加入单词表；返回本行单词数，失败返回 -1 */
-int collect_words(WordArray *wa, const char *src)
+int collect_words(WordList *wa, const char *src)
 {
     char token[MAX_WORD_LEN];
     int  tlen = 0;
@@ -403,7 +481,7 @@ int collect_words(WordArray *wa, const char *src)
             }
         } else if (in_word) {
             token[tlen] = '\0';
-            if (!wa_add_count(wa, token, 1)) {
+            if (!wl_add_count(wa, token, 1)) {
                 return -1;
             }
             word_cnt++;
@@ -412,7 +490,7 @@ int collect_words(WordArray *wa, const char *src)
     }
     if (in_word) {
         token[tlen] = '\0';
-        if (!wa_add_count(wa, token, 1)) {
+        if (!wl_add_count(wa, token, 1)) {
             return -1;
         }
         word_cnt++;
@@ -420,7 +498,7 @@ int collect_words(WordArray *wa, const char *src)
     return word_cnt;
 }
 
-int add_line_range(TextStats *st, WordArray *wa,
+int add_line_range(TextStats *st, WordList *wa,
                           const char *text, size_t len)
 {
     LineStat *ln;
@@ -579,19 +657,19 @@ int doc_load_file(Document *doc, const char *path)
     return 0;
 }
 
-/* 把整篇文本拆成行，构建 TextStats 和 WordArray */
-int analyze_document(const Document *doc, TextStats *st, WordArray *wa)
+/* 把整篇文本拆成行，构建 TextStats 和 WordList */
+int analyze_document(const Document *doc, TextStats *st, WordList *wa)
 {
     size_t i;
     size_t start = 0;
 
     text_stats_init(st);
-    wa_init(wa);
+    wl_init(wa);
     for (i = 0; i < doc->length; i++) {
         if (doc->text[i] == '\n') {
             if (!add_line_range(st, wa, doc->text + start, i - start)) {
                 text_stats_free(st);
-                wa_free(wa);
+                wl_free(wa);
                 return 0;
             }
             start = i + 1;
@@ -601,7 +679,7 @@ int analyze_document(const Document *doc, TextStats *st, WordArray *wa)
         if (!add_line_range(st, wa, doc->text + start,
                             doc->length - start)) {
             text_stats_free(st);
-            wa_free(wa);
+            wl_free(wa);
             return 0;
         }
     }
@@ -713,7 +791,7 @@ int read_count_value(const char *prompt, int *value)
     return 1;
 }
 
-void menu_add_word(WordArray *a)
+void menu_add_word(WordList *a)
 {
     char *line;
     char word[MAX_WORD_LEN];
@@ -730,24 +808,21 @@ void menu_add_word(WordArray *a)
         return;
     }
     free(line);
-    if (wa_find(a, word) >= 0) {
+    if (wl_find(a, word) >= 0) {
         printf("单词“%s”已存在；如需修改次数请使用“修改单词”。\n", word);
         return;
     }
     if (!read_count_value("请输入出现次数（1~1000000）：\n> ", &count)) {
         return;
     }
-    if (!wa_reserve(a, a->size + 1)) {
+    if (!wl_add_count(a, word, count)) {
         printf("内存不足，增加失败。\n");
         return;
     }
-    copy_text(a->data[a->size].word, MAX_WORD_LEN, word);
-    a->data[a->size].count = count;
-    a->size++;
     printf("已增加单词“%s”，出现次数 %d。\n", word, count);
 }
 
-void menu_delete_word(WordArray *a)
+void menu_delete_word(WordList *a)
 {
     for (;;) {
         char *choice;
@@ -774,7 +849,7 @@ void menu_delete_word(WordArray *a)
             }
             if (!normalize_word(line, word, sizeof(word))) {
                 printf("单词只能由英文字母组成。\n");
-            } else if (!wa_delete_word(a, word)) {
+            } else if (!wl_delete_word(a, word)) {
                 printf("单词表中没有“%s”。\n", word);
             } else {
                 printf("已删除单词“%s”。\n", word);
@@ -790,7 +865,7 @@ void menu_delete_word(WordArray *a)
             }
             if (!parse_int(line, &pos) || pos < 1 || pos > a->size) {
                 printf("位置无效。\n");
-            } else if (wa_delete_at(a, pos - 1)) {
+            } else if (wl_delete_at(a, pos - 1)) {
                 printf("已删除第 %d 个单词。\n", pos);
             }
             free(line);
@@ -801,7 +876,7 @@ void menu_delete_word(WordArray *a)
     }
 }
 
-void menu_modify_word(WordArray *a)
+void menu_modify_word(WordList *a)
 {
     char *line;
     char old_word[MAX_WORD_LEN];
@@ -809,6 +884,7 @@ void menu_modify_word(WordArray *a)
     char answer[MAX_WORD_LEN];
     int idx;
     int count;
+    WordNode *node;
 
     printf("\n===== 3. 修改单词 =====\n");
     line = prompt_line("请输入要修改的单词：\n> ");
@@ -821,13 +897,17 @@ void menu_modify_word(WordArray *a)
         return;
     }
     free(line);
-    idx = wa_find(a, old_word);
+    idx = wl_find(a, old_word);
     if (idx < 0) {
         printf("单词表中没有“%s”。\n", old_word);
         return;
     }
+    node = wl_node_at(a, idx);
+    if (node == NULL) {
+        return;
+    }
     printf("当前记录：单词“%s”，出现次数 %d。\n",
-           a->data[idx].word, a->data[idx].count);
+           node->word, node->count);
 
     line = prompt_line("请输入新单词（直接回车保持不变）：\n> ");
     if (line == NULL) {
@@ -837,10 +917,10 @@ void menu_modify_word(WordArray *a)
         if (!normalize_word(line, new_word, sizeof(new_word))) {
             printf("新单词无效，单词拼写保持不变。\n");
         } else if (strcmp(new_word, old_word) != 0 &&
-                   wa_find(a, new_word) >= 0) {
+                   wl_find(a, new_word) >= 0) {
             printf("单词“%s”已存在，不能改为重复单词。\n", new_word);
         } else {
-            copy_text(a->data[idx].word, MAX_WORD_LEN, new_word);
+            copy_text(node->word, MAX_WORD_LEN, new_word);
             printf("单词已改为“%s”。\n", new_word);
         }
     }
@@ -855,7 +935,7 @@ void menu_modify_word(WordArray *a)
         if (!parse_int(line, &count) || count < 1 || count > 1000000) {
             printf("次数无效，保持不变。\n");
         } else {
-            a->data[idx].count = count;
+            node->count = count;
             printf("出现次数已改为 %d。\n", count);
         }
     }
@@ -863,11 +943,12 @@ void menu_modify_word(WordArray *a)
     (void)answer;
 }
 
-void menu_query_word(const WordArray *a)
+void menu_query_word(const WordList *a)
 {
     char *line;
     char word[MAX_WORD_LEN];
     int idx;
+    const WordNode *node;
 
     printf("\n===== 4. 查询单词 =====\n");
     line = prompt_line("请输入要查询的单词：\n> ");
@@ -880,16 +961,17 @@ void menu_query_word(const WordArray *a)
         return;
     }
     free(line);
-    idx = wa_find(a, word);
+    idx = wl_find(a, word);
     if (idx < 0) {
         printf("单词表中没有“%s”。\n", word);
     } else {
+        node = wl_node_at(a, idx);
         printf("找到第 %d 个单词：“%s”，出现次数 %d。\n",
-               idx + 1, a->data[idx].word, a->data[idx].count);
+               idx + 1, node->word, node->count);
     }
 }
 
-void menu_show_words(WordArray *a)
+void menu_show_words(WordList *a)
 {
     for (;;) {
         char *choice;
@@ -908,13 +990,13 @@ void menu_show_words(WordArray *a)
             return;
         }
         if (choice[0] == '1') {
-            wa_sort_by_count(a);
-            wa_display(a);
+            wl_sort_by_count(a);
+            wl_display(a);
         } else if (choice[0] == '2') {
-            wa_sort_by_word(a);
-            wa_display(a);
+            wl_sort_by_word(a);
+            wl_display(a);
         } else if (choice[0] == '3') {
-            wa_display(a);
+            wl_display(a);
         } else {
             printf("无效的选择。\n");
         }
@@ -984,7 +1066,7 @@ void menu_text_stats(const TextStats *st, const char *label)
 void menu_data(Document *doc)
 {
     TextStats st;
-    WordArray wa;
+    WordList wa;
     int ok;
     const char *label;
 
@@ -1002,7 +1084,7 @@ void menu_data(Document *doc)
         printf("  数据来源：%s\n", label);
         printf("  文本长度：%zu 字节\n", doc->length);
         printf("  单词表　：%d 个不同单词，共 %lld 次\n",
-               wa.size, wa_total(&wa));
+               wa.size, wl_total(&wa));
         printf("  1. 增加单词\n");
         printf("  2. 删除单词\n");
         printf("  3. 修改单词\n");
@@ -1019,7 +1101,7 @@ void menu_data(Document *doc)
         case '0':
             free(choice);
             text_stats_free(&st);
-            wa_free(&wa);
+            wl_free(&wa);
             return;
         case '1':
             free(choice);
@@ -1056,7 +1138,7 @@ void menu_data(Document *doc)
         }
     }
     text_stats_free(&st);
-    wa_free(&wa);
+    wl_free(&wa);
 }
 
 int menu_source(Document *doc)
@@ -1123,7 +1205,7 @@ int main(void)
     }
 
     printf("==================================================\n");
-    printf("        单词统计与单词表管理系统（结构体数组）\n");
+    printf("        单词统计与单词表管理系统（单链表）\n");
     printf("==================================================\n");
 
     while (menu_source(&doc)) {

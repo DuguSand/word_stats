@@ -1,5 +1,9 @@
-# 本地报告文档
+# 本地文档材料（不纳入版本仓库）
+*.doc
 *.docx
+*.ppt
+*.pptx
+*.pdf
 
 # 构建产物（可执行文件只随 GitHub Release 提供）
 *.o

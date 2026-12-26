@@ -70,6 +70,8 @@ typedef struct {
   5. 显示单词表（可选排序）
   6. 单词表统计
   7. 文本统计（大小写 / 单词数量 / 明细 / 另存）
+  8. 保存当前单词表到文件
+  9. 从文件导入单词表（重建单链表）
   0. 退出（返回数据来源选择）
 ```
 
@@ -80,8 +82,10 @@ typedef struct {
 | 3 修改单词 | 按单词定位，可修改拼写与次数；直接回车保持不变；不能改成已有单词 |
 | 4 查询单词 | 按单词查询并显示出现次数 |
 | 5 显示单词表 | 按频次降序、单词升序或当前顺序显示；排序会改变链表当前顺序 |
-| 6 单词表统计 | 不同单词数、总次数、平均次数、最高频单词、只出现一次的单词数 |
+| 6 单词表统计 | 不同单词数、总次数、平均次数、最高频单词、只出现一次的单词数及词频 Top-N 横向直方图 |
 | 7 文本统计 | 大小写字母统计与互换（逐行）、英文单词总数、全文汇总与逐行明细、另存转换文本 |
+| 8 保存单词表 | 将当前单链表导出为 UTF-8 CSV 文件（默认 `word_table.txt`，含 `# word_stats_table_v1` 头） |
+| 9 导入单词表 | 从 CSV 文件读取并重建单链表（自动跳过 UTF-8 BOM、空行与注释行，校验格式并合并重复词） |
 | 0 退出 | 子菜单返回；第二步的 0 返回数据来源选择；第一步的 0 退出程序 |
 
 ## 4. 文件说明
@@ -93,7 +97,8 @@ typedef struct {
 | `gui/` | Win32 图形界面源码：`gui_main.c`、`gui_dialogs.c`、`gui.h`、`gui.rc`、`gui.manifest` |
 | `word_stats_gui.exe` | 编译后生成的 Windows 图形界面程序 |
 | `sample_text.txt` | 示例文本：中英混排、数字符号、空行、制表符等 |
-| `Makefile` | 通用构建脚本；Windows 下 `make` 构建控制台版与图形界面版，`make gui` 只构建图形界面 |
+| `Makefile` | 通用构建脚本；Windows 下 `make` 构建控制台版与图形界面版，`make gui` 只构建图形界面，`make test` 运行单链表单元测试 |
+| `tests/test_word_list.c` | 单链表核心操作、归并排序尾指针校准、CSV 持久化与直方图保序自动化单元测试（90 项断言） |
 | `README.md` | 本说明文档 |
 | `docs/测试用例表.md` | 功能、边界与图形界面交互的测试用例和结果 |
 | `docs/开发日志.md` | 各阶段的设计选择、失败尝试、问题定位与修改过程 |
@@ -111,6 +116,7 @@ cc -std=c11 -O2 -Wall -Wextra -pedantic -o word_stats word_stats.c
 
 ```sh
 make          # 生成 word_stats（Windows 下为 word_stats.exe，并同时生成 word_stats_gui.exe）
+make test     # 编译并运行 tests/test_word_list.c 单链表自动化单元测试
 make clean    # 删除可执行文件
 ```
 

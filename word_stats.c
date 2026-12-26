@@ -164,6 +164,9 @@ int normalize_word(const char *src, char *dst, size_t size)
 
 void wl_init(WordList *list)
 {
+    if (list == NULL) {
+        return;
+    }
     list->head = NULL;
     list->tail = NULL;
     list->size = 0;
@@ -171,7 +174,12 @@ void wl_init(WordList *list)
 
 void wl_free(WordList *list)
 {
-    WordNode *cur = list->head;
+    WordNode *cur;
+
+    if (list == NULL) {
+        return;
+    }
+    cur = list->head;
     while (cur != NULL) {
         WordNode *next = cur->next;
         free(cur);
@@ -187,7 +195,7 @@ WordNode *wl_node_at(const WordList *list, int index)
     WordNode *cur;
     int i = 0;
 
-    if (index < 0 || index >= list->size) {
+    if (list == NULL || index < 0 || index >= list->size) {
         return NULL;
     }
     cur = list->head;
@@ -200,9 +208,13 @@ WordNode *wl_node_at(const WordList *list, int index)
 
 int wl_find(const WordList *list, const char *word)
 {
-    const WordNode *cur = list->head;
+    const WordNode *cur;
     int index = 0;
 
+    if (list == NULL || word == NULL) {
+        return -1;
+    }
+    cur = list->head;
     while (cur != NULL) {
         if (strcmp(cur->word, word) == 0) {
             return index;
@@ -216,9 +228,13 @@ int wl_find(const WordList *list, const char *word)
 /* 已存在则累加次数；不存在则分配新结点并追加到链表尾部 */
 int wl_add_count(WordList *list, const char *word, int count)
 {
-    WordNode *cur = list->head;
+    WordNode *cur;
     WordNode *node;
 
+    if (list == NULL || word == NULL || word[0] == '\0' || count <= 0) {
+        return 0;
+    }
+    cur = list->head;
     while (cur != NULL) {
         if (strcmp(cur->word, word) == 0) {
             cur->count += count;
@@ -246,12 +262,13 @@ int wl_add_count(WordList *list, const char *word, int count)
 int wl_delete_at(WordList *list, int index)
 {
     WordNode *prev = NULL;
-    WordNode *cur = list->head;
+    WordNode *cur;
     int i = 0;
 
-    if (index < 0 || index >= list->size) {
+    if (list == NULL || index < 0 || index >= list->size) {
         return 0;
     }
+    cur = list->head;
     while (cur != NULL && i < index) {
         prev = cur;
         cur = cur->next;
@@ -273,20 +290,45 @@ int wl_delete_at(WordList *list, int index)
     return 1;
 }
 
+/* 单趟双指针按单词删除，避免先查找再按索引删除的二次遍历，并同步维护 head/tail */
 int wl_delete_word(WordList *list, const char *word)
 {
-    int idx = wl_find(list, word);
-    if (idx < 0) {
+    WordNode *prev = NULL;
+    WordNode *cur;
+
+    if (list == NULL || word == NULL) {
         return 0;
     }
-    return wl_delete_at(list, idx);
+    cur = list->head;
+    while (cur != NULL) {
+        if (strcmp(cur->word, word) == 0) {
+            if (prev != NULL) {
+                prev->next = cur->next;
+            } else {
+                list->head = cur->next;
+            }
+            if (list->tail == cur) {
+                list->tail = prev;
+            }
+            free(cur);
+            list->size--;
+            return 1;
+        }
+        prev = cur;
+        cur = cur->next;
+    }
+    return 0;
 }
 
 long long wl_total(const WordList *list)
 {
-    const WordNode *cur = list->head;
+    const WordNode *cur;
     long long total = 0;
 
+    if (list == NULL) {
+        return 0;
+    }
+    cur = list->head;
     while (cur != NULL) {
         total += cur->count;
         cur = cur->next;
@@ -363,12 +405,18 @@ static void wl_finish_sort(WordList *list)
 
 void wl_sort_by_word(WordList *list)
 {
+    if (list == NULL || list->size <= 1) {
+        return;
+    }
     list->head = sort_word_nodes(list->head, 0);
     wl_finish_sort(list);
 }
 
 void wl_sort_by_count(WordList *list)
 {
+    if (list == NULL || list->size <= 1) {
+        return;
+    }
     list->head = sort_word_nodes(list->head, 1);
     wl_finish_sort(list);
 }

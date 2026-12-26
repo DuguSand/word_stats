@@ -440,6 +440,50 @@ void wl_display(const WordList *list)
     }
 }
 
+/* 深拷贝临时链表后按频次排序绘制 Top-N 横向直方图，不破坏原链表顺序 */
+void wl_print_histogram(const WordList *list)
+{
+    WordList copy;
+    const WordNode *cur;
+    int max_cnt;
+    int shown = 0;
+
+    if (list == NULL || list->size == 0) {
+        printf("单词表为空，无法绘制词频直方图。\n");
+        return;
+    }
+    wl_init(&copy);
+    for (cur = list->head; cur != NULL; cur = cur->next) {
+        if (!wl_add_count(&copy, cur->word, cur->count)) {
+            wl_free(&copy);
+            printf("错误：内存不足，无法生成直方图。\n");
+            return;
+        }
+    }
+    wl_sort_by_count(&copy);
+    max_cnt = copy.head != NULL ? copy.head->count : 1;
+    if (max_cnt <= 0) {
+        max_cnt = 1;
+    }
+
+    printf("\n=========== 词频 Top-%d 横向直方图 ===========\n",
+           copy.size < HIST_TOP_N ? copy.size : HIST_TOP_N);
+    for (cur = copy.head; cur != NULL && shown < HIST_TOP_N; cur = cur->next) {
+        int bar = (int)((long long)cur->count * HIST_BAR_MAX / max_cnt);
+        int j;
+        if (bar < 1) {
+            bar = 1;
+        }
+        printf("  %-14s | ", cur->word);
+        for (j = 0; j < bar; j++) {
+            putchar('#');
+        }
+        printf(" (%d)\n", cur->count);
+        shown++;
+    }
+    wl_free(&copy);
+}
+
 void print_table_stats(const WordList *list)
 {
     const WordNode *cur = list->head;
@@ -470,6 +514,7 @@ void print_table_stats(const WordList *list)
     printf("  平均次数    ：%.2f\n", avg);
     printf("  最高频单词  ：%s（%d 次）\n", max_node->word, max_node->count);
     printf("  只出现 1 次的单词数：%d\n", once);
+    wl_print_histogram(list);
 }
 
 /* 单词表单链表文件持久化保存与重新导入（CSV 格式：word,count） */

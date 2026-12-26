@@ -13,6 +13,8 @@
 #define MAX_WORD_LEN   64      /* 单个单词最大长度（含 '\0'） */
 #define LINE_PRINT_MAX 20      /* 逐行明细最多显示的行数 */
 #define PREVIEW_LEN    48      /* 内容预览的最大字节数 */
+#define HIST_TOP_N     10      /* 词频直方图展示前 N 个高频词 */
+#define HIST_BAR_MAX   24      /* 直方图最大柱宽 */
 
 /* 单链表结点：每个结点保存一个单词及其出现次数 */
 typedef struct WordNode {
@@ -76,6 +78,7 @@ long long wl_total(const WordList *list);
 void wl_sort_by_word(WordList *list);
 void wl_sort_by_count(WordList *list);
 void wl_display(const WordList *list);
+void wl_print_histogram(const WordList *list);
 void print_table_stats(const WordList *list);
 int wl_save_file(const WordList *list, const char *path);
 int wl_load_file(WordList *list, const char *path, int *loaded_rows);

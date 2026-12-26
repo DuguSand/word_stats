@@ -550,7 +550,6 @@ int add_line_range(TextStats *st, WordList *wa,
                           const char *text, size_t len)
 {
     LineStat *ln;
-    size_t i;
 
     if (ensure_line_capacity(st) != 0) {
         return 0;
@@ -582,7 +581,6 @@ int add_line_range(TextStats *st, WordList *wa,
     st->total_upper += ln->upper_cnt;
     st->total_lower += ln->lower_cnt;
     st->total_words += ln->word_cnt;
-    (void)i;
     return 1;
 }
 
@@ -757,7 +755,7 @@ void print_preview(const char *text)
             cut--;
         }
     }
-    fwrite(text, 1, cut, stdout);
+    printf("%.*s", (int)cut, text);
     if (cut < len) {
         printf("...");
     }
@@ -821,6 +819,11 @@ int save_converted(const TextStats *st, const char *path)
 
 /* 单词表管理菜单 */
 
+static int is_menu_choice(const char *s, char c)
+{
+    return s != NULL && s[0] == c && s[1] == '\0';
+}
+
 int read_count_value(const char *prompt, int *value)
 {
     char *line = prompt_line(prompt);
@@ -883,11 +886,11 @@ void menu_delete_word(WordList *a)
         if (choice == NULL) {
             return;
         }
-        if (choice[0] == '0') {
+        if (is_menu_choice(choice, '0')) {
             free(choice);
             return;
         }
-        if (choice[0] == '1') {
+        if (is_menu_choice(choice, '1')) {
             char *line;
             char word[MAX_WORD_LEN];
             free(choice);
@@ -903,7 +906,7 @@ void menu_delete_word(WordList *a)
                 printf("已删除单词“%s”。\n", word);
             }
             free(line);
-        } else if (choice[0] == '2') {
+        } else if (is_menu_choice(choice, '2')) {
             char *line;
             int pos;
             free(choice);
@@ -929,7 +932,6 @@ void menu_modify_word(WordList *a)
     char *line;
     char old_word[MAX_WORD_LEN];
     char new_word[MAX_WORD_LEN];
-    char answer[MAX_WORD_LEN];
     int idx;
     int count;
     WordNode *node;
@@ -988,7 +990,6 @@ void menu_modify_word(WordList *a)
         }
     }
     free(line);
-    (void)answer;
 }
 
 void menu_query_word(const WordList *a)
@@ -1033,17 +1034,17 @@ void menu_show_words(WordList *a)
         if (choice == NULL) {
             return;
         }
-        if (choice[0] == '0') {
+        if (is_menu_choice(choice, '0')) {
             free(choice);
             return;
         }
-        if (choice[0] == '1') {
+        if (is_menu_choice(choice, '1')) {
             wl_sort_by_count(a);
             wl_display(a);
-        } else if (choice[0] == '2') {
+        } else if (is_menu_choice(choice, '2')) {
             wl_sort_by_word(a);
             wl_display(a);
-        } else if (choice[0] == '3') {
+        } else if (is_menu_choice(choice, '3')) {
             wl_display(a);
         } else {
             printf("无效的选择。\n");
@@ -1068,11 +1069,11 @@ void menu_text_stats(const TextStats *st, const char *label)
         if (choice == NULL) {
             return;
         }
-        if (choice[0] == '0') {
+        if (is_menu_choice(choice, '0')) {
             free(choice);
             return;
         }
-        if (choice[0] == '1') {
+        if (is_menu_choice(choice, '1')) {
             int i;
             int n = st->line_count < LINE_PRINT_MAX ?
                     st->line_count : LINE_PRINT_MAX;
@@ -1084,12 +1085,12 @@ void menu_text_stats(const TextStats *st, const char *label)
             if (st->line_count > n) {
                 printf("\n……（其余 %d 行略）\n", st->line_count - n);
             }
-        } else if (choice[0] == '2') {
+        } else if (is_menu_choice(choice, '2')) {
             printf("\n英文单词总数：%lld\n", st->total_words);
-        } else if (choice[0] == '3') {
+        } else if (is_menu_choice(choice, '3')) {
             print_text_summary(st, label);
             print_line_table(st);
-        } else if (choice[0] == '4') {
+        } else if (is_menu_choice(choice, '4')) {
             char *path = prompt_line(
                 "\n请输入保存路径（直接回车保存为 converted.txt）：\n> ");
             const char *target;
@@ -1144,6 +1145,11 @@ void menu_data(Document *doc)
         choice = prompt_line("请选择：");
         if (choice == NULL) {
             break;
+        }
+        if (choice[0] == '\0' || choice[1] != '\0') {
+            printf("无效的选择。\n");
+            free(choice);
+            continue;
         }
         switch (choice[0]) {
         case '0':
@@ -1202,10 +1208,10 @@ int menu_source(Document *doc)
         if (choice == NULL) {
             return 0;
         }
-        if (choice[0] == '0') {
+        if (is_menu_choice(choice, '0')) {
             free(choice);
             return 0;
-        } else if (choice[0] == '1') {
+        } else if (is_menu_choice(choice, '1')) {
             char *line;
             free(choice);
             line = prompt_line("请输入一行任意字符：\n> ");
@@ -1221,7 +1227,7 @@ int menu_source(Document *doc)
             }
             free(line);
             return 1;
-        } else if (choice[0] == '2') {
+        } else if (is_menu_choice(choice, '2')) {
             char *path;
             free(choice);
             path = prompt_line("请输入要读取的文件路径：\n> ");

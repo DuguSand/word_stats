@@ -77,6 +77,8 @@ void wl_sort_by_word(WordList *list);
 void wl_sort_by_count(WordList *list);
 void wl_display(const WordList *list);
 void print_table_stats(const WordList *list);
+int wl_save_file(const WordList *list, const char *path);
+int wl_load_file(WordList *list, const char *path, int *loaded_rows);
 
 void text_stats_init(TextStats *st);
 void text_stats_free(TextStats *st);
@@ -105,6 +107,8 @@ void menu_modify_word(WordList *list);
 void menu_query_word(const WordList *list);
 void menu_show_words(WordList *list);
 void menu_text_stats(const TextStats *st, const char *label);
+void menu_save_table(const WordList *list);
+void menu_load_table(WordList *list);
 void menu_data(Document *doc);
 int menu_source(Document *doc);
 int main(void);

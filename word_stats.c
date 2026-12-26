@@ -472,6 +472,97 @@ void print_table_stats(const WordList *list)
     printf("  只出现 1 次的单词数：%d\n", once);
 }
 
+/* 单词表单链表文件持久化保存与重新导入（CSV 格式：word,count） */
+int wl_save_file(const WordList *list, const char *path)
+{
+    FILE *fp;
+    const WordNode *cur;
+
+    if (list == NULL || path == NULL || path[0] == '\0') {
+        return -1;
+    }
+    fp = fopen(path, "wb");
+    if (fp == NULL) {
+        fprintf(stderr, "错误：无法创建单词表文件“%s”。\n", path);
+        return -1;
+    }
+    fprintf(fp, "# word_stats_table_v1\n");
+    for (cur = list->head; cur != NULL; cur = cur->next) {
+        fprintf(fp, "%s,%d\n", cur->word, cur->count);
+    }
+    if (fclose(fp) != 0) {
+        fprintf(stderr, "错误：写入单词表文件“%s”失败。\n", path);
+        return -1;
+    }
+    return 0;
+}
+
+int wl_load_file(WordList *list, const char *path, int *loaded_rows)
+{
+    FILE *fp;
+    char *line = NULL;
+    int rc;
+    int first_line = 1;
+    int ok_rows = 0;
+
+    if (list == NULL || path == NULL || path[0] == '\0') {
+        return -1;
+    }
+    fp = fopen(path, "rb");
+    if (fp == NULL) {
+        fprintf(stderr, "错误：无法打开单词表文件“%s”。\n", path);
+        return -1;
+    }
+    wl_free(list);
+    while ((rc = read_line(fp, &line)) > 0) {
+        char *p = line;
+        char *comma;
+        char norm[MAX_WORD_LEN];
+        int cnt;
+
+        if (first_line) {
+            first_line = 0;
+            if ((unsigned char)p[0] == 0xEF &&
+                (unsigned char)p[1] == 0xBB &&
+                (unsigned char)p[2] == 0xBF) {
+                p += 3;
+            }
+        }
+        if (p[0] == '\0' || p[0] == '#') {
+            free(line);
+            continue;
+        }
+        comma = strchr(p, ',');
+        if (comma == NULL) {
+            free(line);
+            continue;
+        }
+        *comma = '\0';
+        if (normalize_word(p, norm, sizeof(norm)) &&
+            parse_int(comma + 1, &cnt) && cnt >= 1 && cnt <= 1000000) {
+            if (!wl_add_count(list, norm, cnt)) {
+                free(line);
+                fclose(fp);
+                wl_free(list);
+                fprintf(stderr, "错误：内存不足，加载单词表失败。\n");
+                return -1;
+            }
+            ok_rows++;
+        }
+        free(line);
+    }
+    fclose(fp);
+    if (rc < 0) {
+        wl_free(list);
+        fprintf(stderr, "错误：读取单词表文件“%s”失败。\n", path);
+        return -1;
+    }
+    if (loaded_rows != NULL) {
+        *loaded_rows = ok_rows;
+    }
+    return 0;
+}
+
 /* 文本统计结构 */
 
 void text_stats_init(TextStats *st)
@@ -1112,6 +1203,46 @@ void menu_text_stats(const TextStats *st, const char *label)
 
 /* 两级菜单 */
 
+void menu_save_table(const WordList *list)
+{
+    char *path;
+    const char *target;
+
+    printf("\n===== 8. 保存当前单词表到文件 =====\n");
+    if (list == NULL || list->size == 0) {
+        printf("提示：单词表为空，无需保存。\n");
+        return;
+    }
+    path = prompt_line("请输入保存路径（直接回车保存为 word_table.txt）：\n> ");
+    if (path == NULL) {
+        return;
+    }
+    target = path[0] != '\0' ? path : "word_table.txt";
+    if (wl_save_file(list, target) == 0) {
+        printf("成功：已将 %d 个单词记录保存到“%s”。\n", list->size, target);
+    }
+    free(path);
+}
+
+void menu_load_table(WordList *list)
+{
+    char *path;
+    const char *target;
+    int rows = 0;
+
+    printf("\n===== 9. 从文件导入单词表（重建单链表） =====\n");
+    path = prompt_line("请输入单词表路径（直接回车读取 word_table.txt）：\n> ");
+    if (path == NULL) {
+        return;
+    }
+    target = path[0] != '\0' ? path : "word_table.txt";
+    if (wl_load_file(list, target, &rows) == 0) {
+        printf("成功：从“%s”导入 %d 条记录，当前单链表共 %d 个不同单词。\n",
+               target, rows, list->size);
+    }
+    free(path);
+}
+
 void menu_data(Document *doc)
 {
     TextStats st;
@@ -1141,6 +1272,8 @@ void menu_data(Document *doc)
         printf("  5. 显示单词表（可选排序）\n");
         printf("  6. 单词表统计\n");
         printf("  7. 文本统计（大小写 / 单词数量 / 明细 / 另存）\n");
+        printf("  8. 保存当前单词表到文件\n");
+        printf("  9. 从文件导入单词表（重建单链表）\n");
         printf("  0. 退出（返回数据来源选择）\n");
         choice = prompt_line("请选择：");
         if (choice == NULL) {
@@ -1184,6 +1317,14 @@ void menu_data(Document *doc)
         case '7':
             free(choice);
             menu_text_stats(&st, label);
+            break;
+        case '8':
+            free(choice);
+            menu_save_table(&wa);
+            break;
+        case '9':
+            free(choice);
+            menu_load_table(&wa);
             break;
         default:
             printf("无效的选择。\n");

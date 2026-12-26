@@ -1434,6 +1434,7 @@ int menu_source(Document *doc)
     }
 }
 
+#ifndef WORD_STATS_NO_MAIN
 int main(void)
 {
     Document doc;
@@ -1456,3 +1457,4 @@ int main(void)
     printf("\n感谢使用，程序已结束。\n");
     return 0;
 }
+#endif /* WORD_STATS_NO_MAIN */

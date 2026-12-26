@@ -13,6 +13,7 @@
 *.ilk
 word_stats
 word_stats_gui
+test_word_list
 
 # 编辑器 / 工具配置
 .vs/

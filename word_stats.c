@@ -164,6 +164,9 @@ int normalize_word(const char *src, char *dst, size_t size)
 
 void wl_init(WordList *list)
 {
+    if (list == NULL) {
+        return;
+    }
     list->head = NULL;
     list->tail = NULL;
     list->size = 0;
@@ -171,7 +174,12 @@ void wl_init(WordList *list)
 
 void wl_free(WordList *list)
 {
-    WordNode *cur = list->head;
+    WordNode *cur;
+
+    if (list == NULL) {
+        return;
+    }
+    cur = list->head;
     while (cur != NULL) {
         WordNode *next = cur->next;
         free(cur);
@@ -187,7 +195,7 @@ WordNode *wl_node_at(const WordList *list, int index)
     WordNode *cur;
     int i = 0;
 
-    if (index < 0 || index >= list->size) {
+    if (list == NULL || index < 0 || index >= list->size) {
         return NULL;
     }
     cur = list->head;
@@ -200,9 +208,13 @@ WordNode *wl_node_at(const WordList *list, int index)
 
 int wl_find(const WordList *list, const char *word)
 {
-    const WordNode *cur = list->head;
+    const WordNode *cur;
     int index = 0;
 
+    if (list == NULL || word == NULL) {
+        return -1;
+    }
+    cur = list->head;
     while (cur != NULL) {
         if (strcmp(cur->word, word) == 0) {
             return index;
@@ -216,9 +228,13 @@ int wl_find(const WordList *list, const char *word)
 /* 已存在则累加次数；不存在则分配新结点并追加到链表尾部 */
 int wl_add_count(WordList *list, const char *word, int count)
 {
-    WordNode *cur = list->head;
+    WordNode *cur;
     WordNode *node;
 
+    if (list == NULL || word == NULL || word[0] == '\0' || count <= 0) {
+        return 0;
+    }
+    cur = list->head;
     while (cur != NULL) {
         if (strcmp(cur->word, word) == 0) {
             cur->count += count;
@@ -246,12 +262,13 @@ int wl_add_count(WordList *list, const char *word, int count)
 int wl_delete_at(WordList *list, int index)
 {
     WordNode *prev = NULL;
-    WordNode *cur = list->head;
+    WordNode *cur;
     int i = 0;
 
-    if (index < 0 || index >= list->size) {
+    if (list == NULL || index < 0 || index >= list->size) {
         return 0;
     }
+    cur = list->head;
     while (cur != NULL && i < index) {
         prev = cur;
         cur = cur->next;
@@ -273,20 +290,45 @@ int wl_delete_at(WordList *list, int index)
     return 1;
 }
 
+/* 单趟双指针按单词删除，避免先查找再按索引删除的二次遍历，并同步维护 head/tail */
 int wl_delete_word(WordList *list, const char *word)
 {
-    int idx = wl_find(list, word);
-    if (idx < 0) {
+    WordNode *prev = NULL;
+    WordNode *cur;
+
+    if (list == NULL || word == NULL) {
         return 0;
     }
-    return wl_delete_at(list, idx);
+    cur = list->head;
+    while (cur != NULL) {
+        if (strcmp(cur->word, word) == 0) {
+            if (prev != NULL) {
+                prev->next = cur->next;
+            } else {
+                list->head = cur->next;
+            }
+            if (list->tail == cur) {
+                list->tail = prev;
+            }
+            free(cur);
+            list->size--;
+            return 1;
+        }
+        prev = cur;
+        cur = cur->next;
+    }
+    return 0;
 }
 
 long long wl_total(const WordList *list)
 {
-    const WordNode *cur = list->head;
+    const WordNode *cur;
     long long total = 0;
 
+    if (list == NULL) {
+        return 0;
+    }
+    cur = list->head;
     while (cur != NULL) {
         total += cur->count;
         cur = cur->next;
@@ -363,12 +405,18 @@ static void wl_finish_sort(WordList *list)
 
 void wl_sort_by_word(WordList *list)
 {
+    if (list == NULL || list->size <= 1) {
+        return;
+    }
     list->head = sort_word_nodes(list->head, 0);
     wl_finish_sort(list);
 }
 
 void wl_sort_by_count(WordList *list)
 {
+    if (list == NULL || list->size <= 1) {
+        return;
+    }
     list->head = sort_word_nodes(list->head, 1);
     wl_finish_sort(list);
 }
@@ -390,6 +438,50 @@ void wl_display(const WordList *list)
         cur = cur->next;
         i++;
     }
+}
+
+/* 深拷贝临时链表后按频次排序绘制 Top-N 横向直方图，不破坏原链表顺序 */
+void wl_print_histogram(const WordList *list)
+{
+    WordList copy;
+    const WordNode *cur;
+    int max_cnt;
+    int shown = 0;
+
+    if (list == NULL || list->size == 0) {
+        printf("单词表为空，无法绘制词频直方图。\n");
+        return;
+    }
+    wl_init(&copy);
+    for (cur = list->head; cur != NULL; cur = cur->next) {
+        if (!wl_add_count(&copy, cur->word, cur->count)) {
+            wl_free(&copy);
+            printf("错误：内存不足，无法生成直方图。\n");
+            return;
+        }
+    }
+    wl_sort_by_count(&copy);
+    max_cnt = copy.head != NULL ? copy.head->count : 1;
+    if (max_cnt <= 0) {
+        max_cnt = 1;
+    }
+
+    printf("\n=========== 词频 Top-%d 横向直方图 ===========\n",
+           copy.size < HIST_TOP_N ? copy.size : HIST_TOP_N);
+    for (cur = copy.head; cur != NULL && shown < HIST_TOP_N; cur = cur->next) {
+        int bar = (int)((long long)cur->count * HIST_BAR_MAX / max_cnt);
+        int j;
+        if (bar < 1) {
+            bar = 1;
+        }
+        printf("  %-14s | ", cur->word);
+        for (j = 0; j < bar; j++) {
+            putchar('#');
+        }
+        printf(" (%d)\n", cur->count);
+        shown++;
+    }
+    wl_free(&copy);
 }
 
 void print_table_stats(const WordList *list)
@@ -422,6 +514,98 @@ void print_table_stats(const WordList *list)
     printf("  平均次数    ：%.2f\n", avg);
     printf("  最高频单词  ：%s（%d 次）\n", max_node->word, max_node->count);
     printf("  只出现 1 次的单词数：%d\n", once);
+    wl_print_histogram(list);
+}
+
+/* 单词表单链表文件持久化保存与重新导入（CSV 格式：word,count） */
+int wl_save_file(const WordList *list, const char *path)
+{
+    FILE *fp;
+    const WordNode *cur;
+
+    if (list == NULL || path == NULL || path[0] == '\0') {
+        return -1;
+    }
+    fp = fopen(path, "wb");
+    if (fp == NULL) {
+        fprintf(stderr, "错误：无法创建单词表文件“%s”。\n", path);
+        return -1;
+    }
+    fprintf(fp, "# word_stats_table_v1\n");
+    for (cur = list->head; cur != NULL; cur = cur->next) {
+        fprintf(fp, "%s,%d\n", cur->word, cur->count);
+    }
+    if (fclose(fp) != 0) {
+        fprintf(stderr, "错误：写入单词表文件“%s”失败。\n", path);
+        return -1;
+    }
+    return 0;
+}
+
+int wl_load_file(WordList *list, const char *path, int *loaded_rows)
+{
+    FILE *fp;
+    char *line = NULL;
+    int rc;
+    int first_line = 1;
+    int ok_rows = 0;
+
+    if (list == NULL || path == NULL || path[0] == '\0') {
+        return -1;
+    }
+    fp = fopen(path, "rb");
+    if (fp == NULL) {
+        fprintf(stderr, "错误：无法打开单词表文件“%s”。\n", path);
+        return -1;
+    }
+    wl_free(list);
+    while ((rc = read_line(fp, &line)) > 0) {
+        char *p = line;
+        char *comma;
+        char norm[MAX_WORD_LEN];
+        int cnt;
+
+        if (first_line) {
+            first_line = 0;
+            if ((unsigned char)p[0] == 0xEF &&
+                (unsigned char)p[1] == 0xBB &&
+                (unsigned char)p[2] == 0xBF) {
+                p += 3;
+            }
+        }
+        if (p[0] == '\0' || p[0] == '#') {
+            free(line);
+            continue;
+        }
+        comma = strchr(p, ',');
+        if (comma == NULL) {
+            free(line);
+            continue;
+        }
+        *comma = '\0';
+        if (normalize_word(p, norm, sizeof(norm)) &&
+            parse_int(comma + 1, &cnt) && cnt >= 1 && cnt <= 1000000) {
+            if (!wl_add_count(list, norm, cnt)) {
+                free(line);
+                fclose(fp);
+                wl_free(list);
+                fprintf(stderr, "错误：内存不足，加载单词表失败。\n");
+                return -1;
+            }
+            ok_rows++;
+        }
+        free(line);
+    }
+    fclose(fp);
+    if (rc < 0) {
+        wl_free(list);
+        fprintf(stderr, "错误：读取单词表文件“%s”失败。\n", path);
+        return -1;
+    }
+    if (loaded_rows != NULL) {
+        *loaded_rows = ok_rows;
+    }
+    return 0;
 }
 
 /* 文本统计结构 */
@@ -502,7 +686,6 @@ int add_line_range(TextStats *st, WordList *wa,
                           const char *text, size_t len)
 {
     LineStat *ln;
-    size_t i;
 
     if (ensure_line_capacity(st) != 0) {
         return 0;
@@ -534,7 +717,6 @@ int add_line_range(TextStats *st, WordList *wa,
     st->total_upper += ln->upper_cnt;
     st->total_lower += ln->lower_cnt;
     st->total_words += ln->word_cnt;
-    (void)i;
     return 1;
 }
 
@@ -709,7 +891,7 @@ void print_preview(const char *text)
             cut--;
         }
     }
-    fwrite(text, 1, cut, stdout);
+    printf("%.*s", (int)cut, text);
     if (cut < len) {
         printf("...");
     }
@@ -773,6 +955,11 @@ int save_converted(const TextStats *st, const char *path)
 
 /* 单词表管理菜单 */
 
+static int is_menu_choice(const char *s, char c)
+{
+    return s != NULL && s[0] == c && s[1] == '\0';
+}
+
 int read_count_value(const char *prompt, int *value)
 {
     char *line = prompt_line(prompt);
@@ -835,11 +1022,11 @@ void menu_delete_word(WordList *a)
         if (choice == NULL) {
             return;
         }
-        if (choice[0] == '0') {
+        if (is_menu_choice(choice, '0')) {
             free(choice);
             return;
         }
-        if (choice[0] == '1') {
+        if (is_menu_choice(choice, '1')) {
             char *line;
             char word[MAX_WORD_LEN];
             free(choice);
@@ -855,7 +1042,7 @@ void menu_delete_word(WordList *a)
                 printf("已删除单词“%s”。\n", word);
             }
             free(line);
-        } else if (choice[0] == '2') {
+        } else if (is_menu_choice(choice, '2')) {
             char *line;
             int pos;
             free(choice);
@@ -881,7 +1068,6 @@ void menu_modify_word(WordList *a)
     char *line;
     char old_word[MAX_WORD_LEN];
     char new_word[MAX_WORD_LEN];
-    char answer[MAX_WORD_LEN];
     int idx;
     int count;
     WordNode *node;
@@ -940,7 +1126,6 @@ void menu_modify_word(WordList *a)
         }
     }
     free(line);
-    (void)answer;
 }
 
 void menu_query_word(const WordList *a)
@@ -985,17 +1170,17 @@ void menu_show_words(WordList *a)
         if (choice == NULL) {
             return;
         }
-        if (choice[0] == '0') {
+        if (is_menu_choice(choice, '0')) {
             free(choice);
             return;
         }
-        if (choice[0] == '1') {
+        if (is_menu_choice(choice, '1')) {
             wl_sort_by_count(a);
             wl_display(a);
-        } else if (choice[0] == '2') {
+        } else if (is_menu_choice(choice, '2')) {
             wl_sort_by_word(a);
             wl_display(a);
-        } else if (choice[0] == '3') {
+        } else if (is_menu_choice(choice, '3')) {
             wl_display(a);
         } else {
             printf("无效的选择。\n");
@@ -1020,11 +1205,11 @@ void menu_text_stats(const TextStats *st, const char *label)
         if (choice == NULL) {
             return;
         }
-        if (choice[0] == '0') {
+        if (is_menu_choice(choice, '0')) {
             free(choice);
             return;
         }
-        if (choice[0] == '1') {
+        if (is_menu_choice(choice, '1')) {
             int i;
             int n = st->line_count < LINE_PRINT_MAX ?
                     st->line_count : LINE_PRINT_MAX;
@@ -1036,12 +1221,12 @@ void menu_text_stats(const TextStats *st, const char *label)
             if (st->line_count > n) {
                 printf("\n……（其余 %d 行略）\n", st->line_count - n);
             }
-        } else if (choice[0] == '2') {
+        } else if (is_menu_choice(choice, '2')) {
             printf("\n英文单词总数：%lld\n", st->total_words);
-        } else if (choice[0] == '3') {
+        } else if (is_menu_choice(choice, '3')) {
             print_text_summary(st, label);
             print_line_table(st);
-        } else if (choice[0] == '4') {
+        } else if (is_menu_choice(choice, '4')) {
             char *path = prompt_line(
                 "\n请输入保存路径（直接回车保存为 converted.txt）：\n> ");
             const char *target;
@@ -1062,6 +1247,46 @@ void menu_text_stats(const TextStats *st, const char *label)
 }
 
 /* 两级菜单 */
+
+void menu_save_table(const WordList *list)
+{
+    char *path;
+    const char *target;
+
+    printf("\n===== 8. 保存当前单词表到文件 =====\n");
+    if (list == NULL || list->size == 0) {
+        printf("提示：单词表为空，无需保存。\n");
+        return;
+    }
+    path = prompt_line("请输入保存路径（直接回车保存为 word_table.txt）：\n> ");
+    if (path == NULL) {
+        return;
+    }
+    target = path[0] != '\0' ? path : "word_table.txt";
+    if (wl_save_file(list, target) == 0) {
+        printf("成功：已将 %d 个单词记录保存到“%s”。\n", list->size, target);
+    }
+    free(path);
+}
+
+void menu_load_table(WordList *list)
+{
+    char *path;
+    const char *target;
+    int rows = 0;
+
+    printf("\n===== 9. 从文件导入单词表（重建单链表） =====\n");
+    path = prompt_line("请输入单词表路径（直接回车读取 word_table.txt）：\n> ");
+    if (path == NULL) {
+        return;
+    }
+    target = path[0] != '\0' ? path : "word_table.txt";
+    if (wl_load_file(list, target, &rows) == 0) {
+        printf("成功：从“%s”导入 %d 条记录，当前单链表共 %d 个不同单词。\n",
+               target, rows, list->size);
+    }
+    free(path);
+}
 
 void menu_data(Document *doc)
 {
@@ -1092,10 +1317,17 @@ void menu_data(Document *doc)
         printf("  5. 显示单词表（可选排序）\n");
         printf("  6. 单词表统计\n");
         printf("  7. 文本统计（大小写 / 单词数量 / 明细 / 另存）\n");
+        printf("  8. 保存当前单词表到文件\n");
+        printf("  9. 从文件导入单词表（重建单链表）\n");
         printf("  0. 退出（返回数据来源选择）\n");
         choice = prompt_line("请选择：");
         if (choice == NULL) {
             break;
+        }
+        if (choice[0] == '\0' || choice[1] != '\0') {
+            printf("无效的选择。\n");
+            free(choice);
+            continue;
         }
         switch (choice[0]) {
         case '0':
@@ -1131,6 +1363,14 @@ void menu_data(Document *doc)
             free(choice);
             menu_text_stats(&st, label);
             break;
+        case '8':
+            free(choice);
+            menu_save_table(&wa);
+            break;
+        case '9':
+            free(choice);
+            menu_load_table(&wa);
+            break;
         default:
             printf("无效的选择。\n");
             free(choice);
@@ -1154,10 +1394,10 @@ int menu_source(Document *doc)
         if (choice == NULL) {
             return 0;
         }
-        if (choice[0] == '0') {
+        if (is_menu_choice(choice, '0')) {
             free(choice);
             return 0;
-        } else if (choice[0] == '1') {
+        } else if (is_menu_choice(choice, '1')) {
             char *line;
             free(choice);
             line = prompt_line("请输入一行任意字符：\n> ");
@@ -1173,7 +1413,7 @@ int menu_source(Document *doc)
             }
             free(line);
             return 1;
-        } else if (choice[0] == '2') {
+        } else if (is_menu_choice(choice, '2')) {
             char *path;
             free(choice);
             path = prompt_line("请输入要读取的文件路径：\n> ");
@@ -1194,6 +1434,7 @@ int menu_source(Document *doc)
     }
 }
 
+#ifndef WORD_STATS_NO_MAIN
 int main(void)
 {
     Document doc;
@@ -1216,3 +1457,4 @@ int main(void)
     printf("\n感谢使用，程序已结束。\n");
     return 0;
 }
+#endif /* WORD_STATS_NO_MAIN */
